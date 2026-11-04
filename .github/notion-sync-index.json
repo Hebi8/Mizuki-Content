@@ -770,7 +770,7 @@
     },
     "a3c4d38a-dc66-428a-9d56-43ea61ce63f2": {
       "kind": "about",
-      "lastEditedTime": "2026-07-30T17:37:00.000Z",
+      "lastEditedTime": "2026-10-26T23:17:00.000Z",
       "outputPaths": [
         "spec/about.md",
         "spec/about.en.md",
@@ -778,7 +778,7 @@
       ],
       "pageId": "a3c4d38a-dc66-428a-9d56-43ea61ce63f2",
       "renderRevision": "notion-sync-index-v1|kind=about|body=official-markdown@2026-03-11|r2=enabled:dreaife-store:https://r2.dreaife.tokyo:notion/covers",
-      "signature": "157f5aef563bf1fa849568a3229c2393213cb70705536002abe867705c502bb7"
+      "signature": "275a5a065e1577ed9582f2c713f835cc30c3b08179dbd80865c410b76d2051fe"
     },
     "a9889b88-36ad-49a3-9c4f-9bec4325b5fa": {
       "kind": "post",
