@@ -115,6 +115,18 @@ export function sanitizeSlugPath(rawSlug) {
   return segments.join('/');
 }
 
+export function normalizePostVariantKey(rawLang) {
+  const clean = String(rawLang || '')
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, '-');
+  if (!clean || ['zh', 'zh-cn', 'cn', 'zh-hans'].includes(clean)) return '';
+  if (clean === 'ja' || clean === 'jp' || clean === 'ja-jp') return 'ja';
+  if (clean === 'en' || clean.startsWith('en-')) return 'en';
+  if (clean === 'zh-tw' || clean === 'tw' || clean === 'zh-hant') return 'zh-tw';
+  return clean;
+}
+
 export function splitVariantFromRelativeMdPath(relativePath) {
   const normalized = String(relativePath || '').replace(/\\/g, '/');
   const withoutExt = normalized.replace(/\.md$/i, '');
@@ -456,6 +468,7 @@ export function buildPostPreviewPaths({ slug, permalink }) {
     cn: cleanPermalink ? `/${cleanPermalink}/` : `/posts/${cleanSlug}/`,
     en: `/en/posts/${cleanSlug}/`,
     jp: `/jp/posts/${cleanSlug}/`,
+    'zh-tw': `/zh_tw/posts/${cleanSlug}/`,
   };
 }
 
@@ -491,7 +504,7 @@ export async function listPostGroups(config) {
   const groups = new Map();
 
   for (const relPath of files) {
-    const { slug, variantLang } = splitVariantFromRelativeMdPath(relPath);
+    const { slug, variantLang, fileSuffix } = splitVariantFromRelativeMdPath(relPath);
     if (!groups.has(slug)) {
       groups.set(slug, { slug, sourcePath: null, variants: {} });
     }
@@ -499,7 +512,8 @@ export async function listPostGroups(config) {
     if (!variantLang) {
       group.sourcePath = relPath;
     } else {
-      group.variants[variantLang] = relPath;
+      const vKey = normalizePostVariantKey(fileSuffix || variantLang);
+      if (vKey) group.variants[vKey] = relPath;
     }
   }
 
@@ -518,12 +532,18 @@ export async function listPostGroups(config) {
     });
     const recordedForSlug = translationState.posts?.[slug] || {};
     const translationStatus = {};
-    for (const lang of targetLangs) {
-      const normalizedLang = lang === 'ja-jp' || lang === 'jp' ? 'ja' : lang;
+    const allStatusLangs = new Set([
+      ...targetLangs.map(normalizePostVariantKey).filter(Boolean),
+      ...Object.keys(group.variants),
+    ]);
+    for (const normalizedLang of allStatusLangs) {
       const exists = Boolean(group.variants[normalizedLang]);
+      const recordedHash =
+        recordedForSlug[normalizedLang]?.sourceHash ||
+        (normalizedLang === 'zh-tw' ? recordedForSlug.zh_TW?.sourceHash : undefined);
       translationStatus[normalizedLang] = resolveVariantStatus({
         exists,
-        recordedHash: recordedForSlug[normalizedLang]?.sourceHash,
+        recordedHash,
         currentSourceHash: sourceHash,
       });
     }
@@ -575,9 +595,12 @@ export async function getPostGroup(config, slug) {
   const variants = {};
 
   const discovered = await discoverExistingVariantFiles(config.postsDir, cleanSlug);
-  const allLangKeys = new Set(config.translation.languages);
+  const allLangKeys = new Set(
+    config.translation.languages.map(normalizePostVariantKey).filter(Boolean)
+  );
   for (const item of discovered) {
-    allLangKeys.add(item.fileSuffix);
+    const vKey = normalizePostVariantKey(item.fileSuffix || item.variantLang);
+    if (vKey) allLangKeys.add(vKey);
   }
 
   for (const lang of allLangKeys) {
@@ -592,6 +615,9 @@ export async function getPostGroup(config, slug) {
     }
 
     const parsedVariant = exists ? parsePostMarkdown(variantRaw) : null;
+    const recordedHash =
+      recordedForSlug[lang]?.sourceHash ||
+      (lang === 'zh-tw' ? recordedForSlug.zh_TW?.sourceHash : undefined);
     variants[lang] = {
       lang,
       exists,
@@ -599,7 +625,7 @@ export async function getPostGroup(config, slug) {
       revision: exists ? computeRawDocumentRevision(variantRaw) : MISSING_VARIANT_REVISION,
       status: resolveVariantStatus({
         exists,
-        recordedHash: recordedForSlug[lang]?.sourceHash,
+        recordedHash,
         currentSourceHash: sourceHash,
       }),
       frontmatter: parsedVariant?.frontmatter || null,
@@ -797,10 +823,16 @@ export function savePostVariant(
   }
 ) {
   return withPostMutationLock(async () => {
+    const normLang = normalizePostVariantKey(lang);
+    if (!normLang) {
+      const err = new Error(`无效的译文语种后缀: ${lang}`);
+      err.statusCode = 400;
+      throw err;
+    }
     const sourceGroup = await getPostGroup(config, slug);
     if (translatedFromHash && sourceGroup.sourceHash !== translatedFromHash) {
       const err = new Error(
-        `源稿 "${sourceGroup.slug}" 在翻译期间发生了新修改，放弃写入过期 ${lang} 译文以避免状态错位。`
+        `源稿 "${sourceGroup.slug}" 在翻译期间发生了新修改，放弃写入过期 ${normLang} 译文以避免状态错位。`
       );
       err.statusCode = 409;
       err.code = 'STALE_TRANSLATION';
@@ -808,7 +840,7 @@ export function savePostVariant(
     }
 
     const taxonomyMod = await loadDynamicTaxonomyModule(config.contentRoot);
-    const variantInfo = resolveSafePostPath(config.postsDir, sourceGroup.slug, lang);
+    const variantInfo = resolveSafePostPath(config.postsDir, sourceGroup.slug, normLang);
 
     let existingRaw = '';
     let exists = false;
@@ -825,7 +857,7 @@ export function savePostVariant(
 
     if (expectedVariantRevision && currentVariantRevision !== expectedVariantRevision) {
       const err = new Error(
-        `译文 "${sourceGroup.slug}.${lang}.md" 在翻译或编辑期间已被并发修改，已阻止覆盖。`
+        `译文 "${sourceGroup.slug}.${normLang}.md" 在翻译或编辑期间已被并发修改，已阻止覆盖。`
       );
       err.statusCode = 409;
       err.code = 'VARIANT_REVISION_CONFLICT';
@@ -844,7 +876,7 @@ export function savePostVariant(
           existingParsed?.frontmatter.description ??
           sourceGroup.frontmatter.description
       ).trim(),
-      lang,
+      lang: normLang,
     };
 
     const nextBody = body !== undefined ? String(body) : existingParsed?.body || '';
@@ -862,7 +894,10 @@ export function savePostVariant(
       const recordedHash = translatedFromHash || sourceGroup.sourceHash;
       const translationState = await readTranslationState(config.translationStatePath);
       translationState.posts[sourceGroup.slug] = translationState.posts[sourceGroup.slug] || {};
-      translationState.posts[sourceGroup.slug][lang] = {
+      if (normLang === 'zh-tw' && translationState.posts[sourceGroup.slug].zh_TW) {
+        delete translationState.posts[sourceGroup.slug].zh_TW;
+      }
+      translationState.posts[sourceGroup.slug][normLang] = {
         sourceHash: recordedHash,
         updatedAt: new Date().toISOString(),
       };
@@ -1076,6 +1111,132 @@ export function addTaxonomyTerm(config, { kind, key, zh_CN, en, ja, aliases = []
       (_, prefix, closing) => `${prefix}\n${newLine}${closing}`
     );
     await fs.writeFile(taxonomyPath, updated, 'utf8');
+    return candidateRegistry;
+  });
+}
+
+function formatTaxonomyEntryLine(key, entry) {
+  const formattedKey = /^[a-z][a-z0-9]*$/.test(key) ? key : JSON.stringify(key);
+  const zh = String(entry.labels?.zh_CN || '').trim();
+  const en = String(entry.labels?.en || '').trim();
+  const ja = String(entry.labels?.ja || '').trim();
+  const aliases = Array.isArray(entry.aliases)
+    ? entry.aliases.map((a) => String(a).trim()).filter(Boolean)
+    : [];
+  const aliasArg =
+    aliases.length > 0 ? `, [${aliases.map((a) => JSON.stringify(a)).join(', ')}]` : '';
+  return `\t\t${formattedKey}: term(${JSON.stringify(zh)}, ${JSON.stringify(en)}, ${JSON.stringify(ja)}${aliasArg}),`;
+}
+
+async function writeFullTaxonomyRegistryFile(taxonomyPath, registry) {
+  const source = await fs.readFile(taxonomyPath, 'utf8');
+  const catLines = Object.entries(registry.categories)
+    .map(([k, v]) => formatTaxonomyEntryLine(k, v))
+    .join('\n');
+  const tagLines = Object.entries(registry.tags)
+    .map(([k, v]) => formatTaxonomyEntryLine(k, v))
+    .join('\n');
+
+  const blockPattern = /export const postTaxonomy = \{[\s\S]*?\n\};/;
+  if (!blockPattern.test(source)) {
+    throw new Error('Could not locate postTaxonomy object in data/post-taxonomy.mjs.');
+  }
+  const replacement = [
+    'export const postTaxonomy = {',
+    '\tcategories: {',
+    catLines,
+    '\t},',
+    '\ttags: {',
+    tagLines,
+    '\t},',
+    '};',
+  ].join('\n');
+
+  const updated = source.replace(blockPattern, () => replacement);
+  const tmpPath = `${taxonomyPath}.${process.pid}.tmp`;
+  await fs.writeFile(tmpPath, updated, 'utf8');
+  await fs.rename(tmpPath, taxonomyPath);
+}
+
+export function upsertTaxonomyTerm(config, { kind, key, zh_CN, en, ja, aliases = [] }) {
+  return withPostMutationLock(async () => {
+    if (!['categories', 'tags'].includes(kind)) {
+      const err = new Error(`Invalid taxonomy kind: ${kind}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanKey = String(key || '').trim().toLowerCase();
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanKey)) {
+      const err = new Error(`Taxonomy key "${key}" must use lowercase kebab-case (a-z, 0-9, -).`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const zh = String(zh_CN || '').trim();
+    const enLabel = String(en || zh).trim();
+    const jaLabel = String(ja || zh).trim();
+    if (!zh || !enLabel || !jaLabel) {
+      const err = new Error('分类或标签的中文、EN、JA 名称不能为空。');
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanAliases = (
+      Array.isArray(aliases)
+        ? aliases
+        : String(aliases || '').split(/[,，、]+/)
+    )
+      .map((item) => String(item).trim())
+      .filter(Boolean);
+
+    const taxonomyPath = path.join(config.dataDir, 'post-taxonomy.mjs');
+    const currentMod = await loadDynamicTaxonomyModule(config.contentRoot);
+    const candidateRegistry = structuredClone(currentMod.postTaxonomy);
+    candidateRegistry[kind][cleanKey] = {
+      labels: { zh_CN: zh, en: enLabel, ja: jaLabel },
+      aliases: cleanAliases,
+    };
+    currentMod.createTaxonomyResolver(candidateRegistry);
+    await writeFullTaxonomyRegistryFile(taxonomyPath, candidateRegistry);
+    return candidateRegistry;
+  });
+}
+
+export function deleteTaxonomyTerm(config, { kind, key }) {
+  return withPostMutationLock(async () => {
+    if (!['categories', 'tags'].includes(kind)) {
+      const err = new Error(`Invalid taxonomy kind: ${kind}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanKey = String(key || '').trim().toLowerCase();
+    const taxonomyPath = path.join(config.dataDir, 'post-taxonomy.mjs');
+    const currentMod = await loadDynamicTaxonomyModule(config.contentRoot);
+    if (!Object.hasOwn(currentMod.postTaxonomy[kind], cleanKey)) {
+      return currentMod.postTaxonomy;
+    }
+
+    const posts = await listPostGroups(config);
+    for (const post of posts) {
+      const normalized = currentMod.normalizePostTaxonomy(
+        { category: post.category || '', tags: Array.isArray(post.tags) ? post.tags : [] },
+        { strict: false }
+      );
+      const used =
+        kind === 'categories'
+          ? normalized.category === cleanKey || post.category === cleanKey
+          : normalized.tags.includes(cleanKey) || (post.tags || []).includes(cleanKey);
+      if (used) {
+        const err = new Error(
+          `无法删除 ${cleanKey}：文章「${post.title || post.slug}」正在使用该${kind === 'categories' ? '分类' : '标签'}。`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
+    const candidateRegistry = structuredClone(currentMod.postTaxonomy);
+    delete candidateRegistry[kind][cleanKey];
+    currentMod.createTaxonomyResolver(candidateRegistry);
+    await writeFullTaxonomyRegistryFile(taxonomyPath, candidateRegistry);
     return candidateRegistry;
   });
 }

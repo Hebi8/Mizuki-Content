@@ -4,11 +4,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { resolveProviderApiBase } from './config.mjs';
 import { normalizeDirectiveAttributeQuotes } from './directives.mjs';
 import {
   MISSING_VARIANT_REVISION,
   getAboutDocument,
   getPostGroup,
+  normalizePostVariantKey,
   saveAboutDocument,
   savePostVariant,
 } from './posts.mjs';
@@ -258,6 +260,135 @@ export async function runCodexCliPrompt(config, prompt, { signal = null } = {}) 
   }
 }
 
+export async function runHttpLlmPrompt(config, prompt, { signal = null } = {}) {
+  const backend = config.translation.backend || 'openai-api';
+  const apiBase = resolveProviderApiBase(backend, config.translation.apiBase);
+  const apiKey = config.translation.apiKey;
+  if (!apiKey) {
+    throw new Error(`未配置 ${backend} 的 API Key，请在设置中填写或切换回本机 Codex CLI。`);
+  }
+  const model =
+    config.translation.codexModel ||
+    (backend === 'anthropic-api'
+      ? 'claude-sonnet-4-6'
+      : backend === 'gemini-api'
+        ? 'gemini-3-flash-preview'
+        : 'gpt-5.4');
+
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(config.translation.timeoutMs || 180_000)])
+    : AbortSignal.timeout(config.translation.timeoutMs || 180_000);
+
+  if (backend === 'anthropic-api') {
+    const url = apiBase.endsWith('/v1') ? `${apiBase}/messages` : `${apiBase}/v1/messages`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 8192,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+      signal: combinedSignal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Anthropic API error (${res.status}): ${txt.slice(0, 400)}`);
+    }
+    const data = await res.json();
+    if (data?.stop_reason === 'max_tokens') {
+      throw new Error('Anthropic API response truncated at max_tokens.');
+    }
+    const out = (data?.content || []).map((c) => c.text || '').join('').trim();
+    if (!out) throw new Error('Anthropic API returned empty text.');
+    return out;
+  }
+
+  if (backend === 'gemini-api') {
+    const base = resolveProviderApiBase('gemini-api', apiBase);
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+      }),
+      signal: combinedSignal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Gemini API error (${res.status}): ${txt.slice(0, 400)}`);
+    }
+    const data = await res.json();
+    if (data?.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
+      throw new Error('Gemini API response truncated at MAX_TOKENS.');
+    }
+    const out = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+    if (!out) throw new Error('Gemini API returned empty text.');
+    return out;
+  }
+
+  const url = `${apiBase}/chat/completions`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+    signal: combinedSignal,
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`LLM HTTP API error (${res.status}): ${txt.slice(0, 400)}`);
+  }
+  const data = await res.json();
+  if (data?.choices?.[0]?.finish_reason === 'length') {
+    throw new Error('LLM HTTP API response truncated at token length limit.');
+  }
+  const out = String(data?.choices?.[0]?.message?.content || '').trim();
+  if (!out) throw new Error('LLM HTTP API returned empty content.');
+  return out;
+}
+
+export async function runStudioLlmPrompt(config, prompt, options = {}) {
+  if (config?.translation?.backend && config.translation.backend !== 'codex-cli') {
+    return runHttpLlmPrompt(config, prompt, options);
+  }
+  return runCodexCliPrompt(config, prompt, options);
+}
+
+export async function generatePostSeoDescription(
+  config,
+  { title = '', body = '', maxChars = 0, customPrompt = '', runner = runStudioLlmPrompt, signal = null } = {}
+) {
+  const limit = Number(maxChars) > 20 ? Number(maxChars) : config.translation.seoMaxChars || 140;
+  const styleRule = String(customPrompt || config.translation.seoPrompt || '').trim();
+  const prompt = [
+    'You generate a concise Chinese SEO description for a technical/personal blog post.',
+    'Do not run shell commands or wrap in quotes or code fences.',
+    `Return ONLY a single-paragraph summary within ${limit} characters.`,
+    styleRule ? `Style requirement: ${styleRule}` : '',
+    '',
+    `Title: ${title}`,
+    '',
+    'Body excerpt:',
+    String(body || '').slice(0, 6000),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const raw = await runner(config, prompt, { signal });
+  return normalizeSingleLine(unwrapTranslationResponse(raw)).replace(/^["'「『]|["'」』]$/g, '').slice(0, limit + 20);
+}
+
 function wrapTranslationEnvelope({ systemPrompt, userPrompt, responseKind }) {
   return [
     'You are invoked by Mizuki Studio to translate blog Markdown or structured JSON.',
@@ -311,23 +442,24 @@ export async function translatePostGroup(
     languages = config.translation.languages,
     onLog = () => {},
     signal = null,
-    runner = runCodexCliPrompt,
+    runner = runStudioLlmPrompt,
   } = {}
 ) {
   let post = await getPostGroup(config, slug);
+  const targetLanguages = [...new Set(languages.map(normalizePostVariantKey).filter(Boolean))];
   const snapshotSourceHash = post.sourceHash;
   const snapshotTitle = post.frontmatter.title;
   const snapshotDescription = post.frontmatter.description;
   const snapshotBody = post.body;
   const snapshotVariantRevisions = Object.fromEntries(
-    languages.map((lang) => [
+    targetLanguages.map((lang) => [
       lang,
       post.variants[lang]?.exists ? post.variants[lang].revision : MISSING_VARIANT_REVISION,
     ])
   );
   const results = [];
 
-  for (const lang of languages) {
+  for (const lang of targetLanguages) {
     const variant = post.variants[lang];
     if (!force && variant && variant.exists && variant.status === 'synced') {
       onLog(`[${slug}] ${lang} 译文已是最新，跳过重译`);
@@ -439,7 +571,7 @@ export async function translateAboutSpec(
     languages = config.translation.languages,
     onLog = () => {},
     signal = null,
-    runner = runCodexCliPrompt,
+    runner = runStudioLlmPrompt,
   } = {}
 ) {
   const about = await getAboutDocument(config);
@@ -505,7 +637,7 @@ export async function translateStructuredCollection(
     languages = config.translation.languages,
     onLog = () => {},
     signal = null,
-    runner = runCodexCliPrompt,
+    runner = runStudioLlmPrompt,
   } = {}
 ) {
   const snapshotItems = await readStructuredDataUnlocked(config, kind);
@@ -556,14 +688,6 @@ export async function translateStructuredCollection(
 
     for (const locale of targetLocales) {
       if (!force) {
-        if (cached?.sourceHash === sourceHash && cached?.translations?.[locale]) {
-          itemTranslations[locale] = cached.translations[locale];
-          continue;
-        }
-        if (hashMatchedLegacy?.[locale]) {
-          itemTranslations[locale] = hashMatchedLegacy[locale];
-          continue;
-        }
         const inlineExisting = item.translations?.[locale];
         const hasInline =
           inlineExisting &&
@@ -572,8 +696,17 @@ export async function translateStructuredCollection(
               !fields[f].trim() ||
               (typeof inlineExisting[f] === 'string' && inlineExisting[f].trim())
           );
-        if (!cached && hasInline) {
+        // Authoritative inline translation on disk takes precedence over older cached text when sourceHash is current
+        if (hasInline) {
           itemTranslations[locale] = inlineExisting;
+          continue;
+        }
+        if (cached?.sourceHash === sourceHash && cached?.translations?.[locale]) {
+          itemTranslations[locale] = cached.translations[locale];
+          continue;
+        }
+        if (hashMatchedLegacy?.[locale]) {
+          itemTranslations[locale] = hashMatchedLegacy[locale];
           continue;
         }
       }
@@ -666,9 +799,9 @@ export async function translateStructuredCollection(
 
         // Keep non-requested locales (e.g. `ja` when translating `en` only) if valid for currentHash
         const candidateSources = [
+          item.translations,
           existingEntry?.sourceHash === currentHash ? existingEntry.translations : null,
           legacyByHash.get(currentHash),
-          !existingEntry ? item.translations : null,
         ];
         for (const src of candidateSources) {
           if (!src || typeof src !== 'object') continue;

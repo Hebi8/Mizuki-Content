@@ -509,36 +509,60 @@ function reconcileStructuredItemsOnWrite(kind, previousItems, incomingItems) {
       }
     }
 
+    const cleanTranslationObj = (transObj) => {
+      if (!transObj || typeof transObj !== 'object') return undefined;
+      const out = {};
+      for (const [lk, lv] of Object.entries(transObj)) {
+        if (lv && typeof lv === 'object') out[lk] = lv;
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    };
+
     const newHash = hashStructuredFields(kind, extractStructuredTranslatableFields(kind, it));
 
     if (matchedPrev) {
       if (matchedPrev.hash !== newHash) {
-        // Source prose changed: strip unchanged old translations so incremental translation regenerates them
-        if (
-          canonicalizeJson(it.translations || {}) ===
-          canonicalizeJson(matchedPrev.item.translations || {})
-        ) {
-          const { translations, ...rest } = it;
-          return rest;
+        // Source Chinese fields changed: drop any locale whose incoming translation merely echoed the previous disk value;
+        // retain ONLY locales whose translation was simultaneously edited to a new value in this write.
+        const cleanedIncoming = cleanTranslationObj(it.translations);
+        const prevTrans = matchedPrev.item.translations || {};
+        const freshlyEditedLocales = {};
+        if (cleanedIncoming) {
+          for (const [lk, lv] of Object.entries(cleanedIncoming)) {
+            if (canonicalizeJson(lv) !== canonicalizeJson(prevTrans[lk])) {
+              freshlyEditedLocales[lk] = lv;
+            }
+          }
         }
-      } else if (
-        matchedPrev.item.translations &&
-        Object.keys(matchedPrev.item.translations).length > 0
-      ) {
-        // Source prose unchanged (metadata-only edit, e.g. image/techStack): preserve newer translations written by background Codex!
-        const mergedTrans = {
-          ...matchedPrev.item.translations,
-          ...(it.translations || {}),
-        };
-        return {
-          ...it,
-          lang: it.lang || matchedPrev.item.lang,
-          translations: mergedTrans,
-        };
+        const { translations: _rawT, ...rest } = it;
+        return Object.keys(freshlyEditedLocales).length > 0
+          ? { ...rest, translations: freshlyEditedLocales }
+          : rest;
       }
+
+      // Source Chinese fields unchanged: merge existing translations by locale and delete only explicit `null` entries!
+      const mergedTrans = { ...(matchedPrev.item.translations || {}) };
+      if (it.translations && typeof it.translations === 'object') {
+        for (const [lk, lv] of Object.entries(it.translations)) {
+          if (lv === null) {
+            delete mergedTrans[lk];
+          } else if (lv && typeof lv === 'object') {
+            mergedTrans[lk] = lv;
+          }
+        }
+      }
+      const { translations: _rawT, ...rest } = it;
+      const finalTrans = cleanTranslationObj(mergedTrans);
+      return {
+        ...rest,
+        ...(it.lang || matchedPrev.item.lang ? { lang: it.lang || matchedPrev.item.lang } : {}),
+        ...(finalTrans ? { translations: finalTrans } : {}),
+      };
     }
 
-    return it;
+    const cleaned = cleanTranslationObj(it.translations);
+    const { translations: _rawT, ...rest } = it;
+    return cleaned ? { ...rest, translations: cleaned } : rest;
   });
 }
 
@@ -562,6 +586,96 @@ export async function readStructuredData(config, kind) {
   return readStructuredDataUnlocked(config, kind);
 }
 
+async function syncStructuredTranslationCacheAfterWrite(config, kind, incomingRawItems, reconciledItems) {
+  if ((kind !== 'diary' && kind !== 'projects') || !config?.dataTranslationCachePath) return;
+  let cache = null;
+  const cacheExists = await fs
+    .stat(config.dataTranslationCachePath)
+    .then(() => true)
+    .catch(() => false);
+  if (cacheExists) {
+    try {
+      cache = JSON.parse(await fs.readFile(config.dataTranslationCachePath, 'utf8'));
+    } catch {
+      cache = {};
+    }
+  }
+  const hasAnyInline = reconciledItems.some(
+    (it) => it?.translations && Object.keys(it.translations).length > 0
+  );
+  if (!cacheExists && !hasAnyInline) return;
+
+  const entries =
+    cache && typeof cache.entries === 'object' && !Array.isArray(cache.entries)
+      ? { ...cache.entries }
+      : {};
+  let mutated = false;
+
+  // Remove old renamed project keys so stale legacy entries do not shadow renamed records
+  if (kind === 'projects') {
+    for (const raw of incomingRawItems) {
+      if (raw?._prevId && raw.id && raw._prevId !== raw.id) {
+        const oldKey = `project:${raw._prevId}`;
+        if (entries[oldKey]) {
+          delete entries[oldKey];
+          mutated = true;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < reconciledItems.length; i += 1) {
+    const item = reconciledItems[i];
+    const key = buildStructuredRecordIdentity(kind, item, i);
+    const fields = extractStructuredTranslatableFields(kind, item);
+    const sourceHash = hashStructuredFields(kind, fields);
+    const nextTrans =
+      item.translations && Object.keys(item.translations).length > 0 ? item.translations : null;
+
+    if (nextTrans) {
+      const nextEntry = { kind, sourceHash, translations: nextTrans };
+      if (canonicalizeJson(entries[key]) !== canonicalizeJson(nextEntry)) {
+        entries[key] = nextEntry;
+        mutated = true;
+      }
+    } else if (entries[key]) {
+      delete entries[key];
+      mutated = true;
+    }
+
+    // Keep any legacy hash-matched entries for the same (kind, sourceHash) consistent with manual edits/clears
+    for (const [ek, ev] of Object.entries(entries)) {
+      if (ek !== key && ev?.kind === kind && ev?.sourceHash === sourceHash) {
+        if (nextTrans) {
+          if (canonicalizeJson(ev.translations) !== canonicalizeJson(nextTrans)) {
+            entries[ek] = { ...ev, translations: nextTrans };
+            mutated = true;
+          }
+        } else {
+          delete entries[ek];
+          mutated = true;
+        }
+      }
+    }
+  }
+
+  if (mutated) {
+    const nextCache = {
+      version: 2,
+      sourceLanguage: cache?.sourceLanguage || 'zh_CN',
+      translationRevision: cache?.translationRevision || 'studio-structured-v1',
+      targetLanguages: cache?.targetLanguages || ['en', 'ja'],
+      entries,
+    };
+    await fs.mkdir(path.dirname(config.dataTranslationCachePath), { recursive: true });
+    await atomicWriteFile(
+      config.dataTranslationCachePath,
+      `${JSON.stringify(nextCache, null, 2)}
+`
+    );
+  }
+}
+
 export async function writeStructuredDataUnlocked(config, kind, items) {
   if (!Array.isArray(items)) {
     throw new Error(`Expected array for ${kind} items.`);
@@ -574,7 +688,9 @@ export async function writeStructuredDataUnlocked(config, kind, items) {
     const reconciled = reconcileStructuredItemsOnWrite('diary', previous, items);
     const next = renderDiaryTs(raw, reconciled);
     await atomicWriteFile(filePath, next);
-    return parseDiaryTs(next);
+    const parsedNext = parseDiaryTs(next);
+    await syncStructuredTranslationCacheAfterWrite(config, 'diary', items, parsedNext);
+    return parsedNext;
   }
   if (kind === 'projects') {
     const filePath = path.join(config.dataDir, 'projects.ts');
@@ -584,7 +700,9 @@ export async function writeStructuredDataUnlocked(config, kind, items) {
     const reconciled = reconcileStructuredItemsOnWrite('projects', previous, items);
     const next = renderProjectsTs(raw, reconciled);
     await atomicWriteFile(filePath, next);
-    return parseProjectsTs(next);
+    const parsedNext = parseProjectsTs(next);
+    await syncStructuredTranslationCacheAfterWrite(config, 'projects', items, parsedNext);
+    return parsedNext;
   }
   if (kind === 'friends') {
     const filePath = path.join(config.dataDir, 'friends.ts');

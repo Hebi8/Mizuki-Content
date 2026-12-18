@@ -1,8 +1,18 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  deleteArtwork,
+  listArtworks,
+  replaceArtworkFile,
+  resolveArtworkFilePath,
+  updateArtworkMetadata,
+  uploadArtworkFile,
+} from './lib/artworks.mjs';
+import { collectPublishChanges } from './lib/changes.mjs';
 import { loadStudioConfig } from './lib/config.mjs';
 import {
   MIZUKI_DIRECTIVE_CATALOG,
@@ -27,6 +37,7 @@ import {
 import {
   addTaxonomyTerm,
   deletePostGroup,
+  deleteTaxonomyTerm,
   getAboutDocument,
   getPostGroup,
   getTaxonomyRegistry,
@@ -34,13 +45,22 @@ import {
   saveAboutDocument,
   savePostSource,
   savePostVariant,
+  upsertTaxonomyTerm,
 } from './lib/posts.mjs';
+import {
+  getPublicSettings,
+  probeAvailableModels,
+  saveStudioSettings,
+  syncMizukiGitRepo,
+  testS3Connectivity,
+} from './lib/settings.mjs';
 import {
   mutateStructuredData,
   readStructuredData,
   writeStructuredData,
 } from './lib/structured-data.mjs';
 import {
+  generatePostSeoDescription,
   translateAboutSpec,
   translatePostGroup,
   translateStructuredCollection,
@@ -67,13 +87,55 @@ const STATIC_MIME = {
   '.avif': 'image/avif',
 };
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+function parseCookieToken(cookieHeader) {
+  const raw = String(cookieHeader || '');
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    if (k === 'studio_token') {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function buildAuthCookieHeader(token) {
+  if (!token) {
+    return 'studio_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict';
+  }
+  return `studio_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`;
+}
+
+function verifyStudioToken(expectedToken, req) {
+  if (!expectedToken) return true;
+  const authHeader = String(req.headers.authorization || '').trim();
+  let candidate = '';
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    candidate = authHeader.slice(7).trim();
+  } else if (req.headers['x-studio-token']) {
+    candidate = String(req.headers['x-studio-token']).trim();
+  } else if (req.headers.cookie) {
+    candidate = parseCookieToken(req.headers.cookie);
+  }
+  if (!candidate) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expectedToken, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 async function readRawBody(req, maxBytes) {
@@ -210,10 +272,10 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
   const indexNowRunner = hooks.indexNowRunner || submitMizukiIndexNow;
   const archiveRunner = hooks.archiveRunner || archiveContentToGit;
 
-  // Track admitted mutations and freeze new mutations until active publish completes
   let activePublishLockLabel = '';
   let inFlightMutations = 0;
   const drainWaiters = new Set();
+  const inFlightForeground = new Set();
 
   const assertNotPublishing = () => {
     if (activePublishLockLabel) {
@@ -256,17 +318,77 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
 
-      if (method === 'GET' && pathname.startsWith('/images/')) {
-        await serveSafeStaticFile(res, config.imagesDir, pathname.slice('/images/'.length));
-        return;
-      }
+      const isPrivateMediaRoute =
+        pathname.startsWith('/images/') || pathname.startsWith('/artworks-media/');
 
-      if (!pathname.startsWith('/api/')) {
+      if (!pathname.startsWith('/api/') && !isPrivateMediaRoute) {
         if (method !== 'GET' && method !== 'HEAD') {
           sendJson(res, 405, { error: 'Method not allowed' });
           return;
         }
         await serveSafeStaticFile(res, PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/auth/check') {
+        const authenticated = verifyStudioToken(config.studioToken, req);
+        const cookieHeaders =
+          config.studioToken && authenticated
+            ? { 'Set-Cookie': buildAuthCookieHeader(config.studioToken) }
+            : {};
+        sendJson(
+          res,
+          200,
+          {
+            authRequired: Boolean(config.studioToken),
+            authenticated,
+          },
+          cookieHeaders
+        );
+        return;
+      }
+
+      if (config.studioToken && !verifyStudioToken(config.studioToken, req)) {
+        sendJson(res, 401, {
+          error: '需要提供有效的访问口令',
+          authRequired: true,
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname.startsWith('/images/')) {
+        await serveSafeStaticFile(res, config.imagesDir, pathname.slice('/images/'.length));
+        return;
+      }
+
+      if (method === 'GET' && pathname.startsWith('/artworks-media/')) {
+        let decodedRel = '';
+        try {
+          decodedRel = pathname
+            .slice('/artworks-media/'.length)
+            .split('/')
+            .map((seg) => decodeURIComponent(seg))
+            .join('/');
+        } catch {
+          sendJson(res, 400, { error: 'Malformed artwork path' });
+          return;
+        }
+        const { abs } = resolveArtworkFilePath(config, decodedRel);
+        try {
+          const data = await fs.readFile(abs);
+          const ext = path.extname(abs).toLowerCase();
+          res.writeHead(200, {
+            'Content-Type': STATIC_MIME[ext] || 'application/octet-stream',
+            'Cache-Control': 'no-cache',
+          });
+          res.end(data);
+        } catch (err) {
+          if (err?.code === 'ENOENT') {
+            sendJson(res, 404, { error: 'Artwork file not found' });
+            return;
+          }
+          throw err;
+        }
         return;
       }
 
@@ -281,6 +403,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
             port: config.port,
             contentRoot: config.contentRoot,
             publishing: Boolean(activePublishLockLabel),
+            authEnabled: Boolean(config.studioToken),
           },
           r2: {
             enabled: config.r2.enabled,
@@ -290,11 +413,14 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
           },
           translation: {
             enabled: config.translation.enabled,
+            backend: config.translation.backend,
             languages: config.translation.languages,
             sourceLanguage: config.translation.sourceLanguage,
             codexBin: config.translation.codexBin,
             codexModel: config.translation.codexModel || '(default)',
             preserveExistingDescriptions: config.translation.preserveExistingDescriptions,
+            seoAutoGenerate: config.translation.seoAutoGenerate,
+            seoMaxChars: config.translation.seoMaxChars,
           },
           deploy: {
             pagesProject: config.deploy.pagesProject,
@@ -304,11 +430,76 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
             gitPushOnPublish: config.deploy.gitPushOnPublish,
           },
           mizukiSite: checkMizukiSiteStatus(config),
+          mizukiSource: config.mizukiSource,
           preview,
           directives: MIZUKI_DIRECTIVE_CATALOG.map(({ build, ...rest }) => rest),
           taxonomy,
           jobs: jobs.listJobs(15),
         });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/changes') {
+        const diffReport = await collectPublishChanges(config);
+        sendJson(res, 200, diffReport);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/settings') {
+        sendJson(res, 200, { settings: getPublicSettings(config) });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings') {
+        await withMutationSlot(async () => {
+          const body = await readJsonBody(req);
+          assertNotPublishing();
+          const settings = await saveStudioSettings(config, body);
+          if (previewManager.hasLaunchConfigChanged()) {
+            await previewManager.start().catch(() => previewManager.stop());
+          } else {
+            previewManager.touchActivity();
+          }
+          const preview = await previewManager.getStatus();
+          sendJson(
+            res,
+            200,
+            { settings, preview },
+            { 'Set-Cookie': buildAuthCookieHeader(config.studioToken) }
+          );
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings/probe-models') {
+        const body = await readJsonBody(req);
+        const probe = await probeAvailableModels(config, body);
+        sendJson(res, 200, probe);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings/test-s3') {
+        const body = await readJsonBody(req);
+        const result = await testS3Connectivity(config, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings/sync-repo') {
+        const body = await readJsonBody(req);
+        const job = jobs.enqueue({
+          type: 'sync-mizuki-repo',
+          title: `同步主站仓库 (${body.repoUrl || config.mizukiSource.repoUrl})`,
+          task: async ({ onLog, signal }) =>
+            syncMizukiGitRepo(config, {
+              repoUrl: body.repoUrl,
+              branch: body.branch,
+              targetDir: body.targetDir,
+              onLog,
+              signal,
+            }),
+        });
+        sendJson(res, 202, { job });
         return;
       }
 
@@ -345,6 +536,39 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/post/generate-seo') {
+        const body = await readJsonBody(req);
+        const ac = new AbortController();
+        const onPrematureClose = () => {
+          if (!res.writableEnded) {
+            ac.abort(new Error('Client closed SEO request'));
+          }
+        };
+        req.once('aborted', onPrematureClose);
+        res.once('close', onPrematureClose);
+        const entry = { ac, promise: null };
+        entry.promise = (async () => {
+          try {
+            return await generatePostSeoDescription(config, {
+              title: body.title || '',
+              body: body.body || '',
+              maxChars: body.maxChars,
+              customPrompt: body.customPrompt,
+              signal: ac.signal,
+              ...(codexRunner ? { runner: codexRunner } : {}),
+            });
+          } finally {
+            req.removeListener('aborted', onPrematureClose);
+            res.removeListener('close', onPrematureClose);
+            inFlightForeground.delete(entry);
+          }
+        })();
+        inFlightForeground.add(entry);
+        const description = await entry.promise;
+        sendJson(res, 200, { description });
+        return;
+      }
+
       if (method === 'DELETE' && pathname === '/api/post') {
         await withMutationSlot(async () => {
           const slug = url.searchParams.get('slug') || '';
@@ -375,6 +599,111 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
           assertNotPublishing();
           const taxonomy = await addTaxonomyTerm(config, body);
           sendJson(res, 200, { taxonomy });
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/taxonomy/upsert') {
+        await withMutationSlot(async () => {
+          const body = await readJsonBody(req);
+          assertNotPublishing();
+          const taxonomy = await upsertTaxonomyTerm(config, body);
+          sendJson(res, 200, { taxonomy });
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/taxonomy/delete') {
+        await withMutationSlot(async () => {
+          const body = await readJsonBody(req);
+          assertNotPublishing();
+          const taxonomy = await deleteTaxonomyTerm(config, body);
+          sendJson(res, 200, { taxonomy });
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/artworks') {
+        const artworks = await listArtworks(config);
+        sendJson(res, 200, { artworks });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/artworks/upload') {
+        await withMutationSlot(async () => {
+          let rawFilename = 'artwork.png';
+          try {
+            rawFilename = decodeURIComponent(String(req.headers['x-filename'] || 'artwork.png'));
+          } catch {
+            rawFilename = 'artwork.png';
+          }
+          let title = '';
+          let publishedAt = '';
+          try {
+            title = req.headers['x-artwork-title']
+              ? decodeURIComponent(String(req.headers['x-artwork-title']))
+              : '';
+            publishedAt = req.headers['x-published-at']
+              ? String(req.headers['x-published-at']).trim()
+              : '';
+          } catch {}
+          const mimeType = String(req.headers['content-type'] || '')
+            .split(';')[0]
+            .trim();
+          const buffer = await readRawBody(req, MAX_UPLOAD_BYTES);
+          assertNotPublishing();
+          const out = await uploadArtworkFile(config, {
+            buffer,
+            filename: rawFilename,
+            mimeType,
+            title,
+            publishedAt,
+          });
+          sendJson(res, 200, out);
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/artworks/replace') {
+        await withMutationSlot(async () => {
+          let targetFile = '';
+          let rawFilename = 'artwork.png';
+          try {
+            targetFile = decodeURIComponent(String(req.headers['x-target-file'] || ''));
+            rawFilename = decodeURIComponent(String(req.headers['x-filename'] || 'artwork.png'));
+          } catch {}
+          const mimeType = String(req.headers['content-type'] || '')
+            .split(';')[0]
+            .trim();
+          const buffer = await readRawBody(req, MAX_UPLOAD_BYTES);
+          assertNotPublishing();
+          const out = await replaceArtworkFile(config, {
+            targetFile,
+            buffer,
+            filename: rawFilename,
+            mimeType,
+          });
+          sendJson(res, 200, out);
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/artworks/update') {
+        await withMutationSlot(async () => {
+          const body = await readJsonBody(req);
+          assertNotPublishing();
+          const out = await updateArtworkMetadata(config, body);
+          sendJson(res, 200, out);
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/artworks/delete') {
+        await withMutationSlot(async () => {
+          const body = await readJsonBody(req);
+          assertNotPublishing();
+          const out = await deleteArtwork(config, body);
+          sendJson(res, 200, out);
         });
         return;
       }
@@ -474,7 +803,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
           if (body.autoTranslate !== false && config.translation.enabled) {
             job = jobs.enqueue({
               type: 'translate-diary',
-              title: '翻译新增 Diary 动态 (en / ja)',
+              title: '翻译新增 Diary 动态',
               task: async ({ onLog, signal }) =>
                 translateStructuredCollection(config, 'diary', {
                   onLog,
@@ -522,6 +851,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
 
       if (method === 'POST' && pathname === '/api/preview/start') {
         const preview = await previewManager.start();
+        previewManager.touchActivity();
         sendJson(res, 200, { preview });
         return;
       }
@@ -533,6 +863,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
       }
 
       if (method === 'POST' && pathname === '/api/preview/link') {
+        previewManager.touchActivity();
         const logs = [];
         await ensureLocalMizukiSymlinks(config, { onLog: (msg) => logs.push(msg) });
         sendJson(res, 200, { linked: true, logs });
@@ -555,7 +886,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
 
         const job = jobs.enqueue({
           type: 'prepare-post',
-          title: `媒体同步 & 多语言翻译: ${slug}`,
+          title: `同步图片与译文: ${slug}`,
           task: async ({ onLog, signal }) => {
             let current = await getPostGroup(config, slug);
             const sourceDir = path.dirname(path.join(config.postsDir, current.relativePath));
@@ -576,8 +907,38 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
                 signal
               );
               onLog(
-                `已替换正文/封面本地图片为 R2 链接 (新增上传 ${mediaSync.uploadedCount}, 复用 ${mediaSync.reusedCount})`
+                `已替换本地图片为 R2 链接 (新增上传 ${mediaSync.uploadedCount}, 复用 ${mediaSync.reusedCount})`
               );
+            }
+
+            if (
+              config.translation.seoAutoGenerate &&
+              !String(current.frontmatter.description || '').trim() &&
+              String(current.body || '').trim()
+            ) {
+              try {
+                onLog('摘要为空，自动提炼文章摘要...');
+                const generatedDesc = await generatePostSeoDescription(config, {
+                  title: current.frontmatter.title,
+                  body: current.body,
+                  signal,
+                  ...(codexRunner ? { runner: codexRunner } : {}),
+                });
+                if (generatedDesc) {
+                  current = await savePostSource(config, {
+                    slug: current.slug,
+                    expectedRevision: current.revision,
+                    frontmatter: {
+                      ...current.frontmatter,
+                      description: generatedDesc,
+                    },
+                    body: current.body,
+                  });
+                  onLog(`已自动写入文章摘要 (${generatedDesc.length} 字)`);
+                }
+              } catch (seoErr) {
+                onLog(`自动提炼摘要跳过: ${seoErr.message}`);
+              }
             }
 
             let translationResults = [];
@@ -616,7 +977,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
           : ['diary', 'projects', 'about'];
         const job = jobs.enqueue({
           type: 'translate-data',
-          title: `翻译结构化页面 (${targets.join(', ')})`,
+          title: `同步页面译文 (${targets.join(', ')})`,
           task: async ({ onLog, signal }) => {
             const summary = {};
             for (const target of targets) {
@@ -648,7 +1009,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
         const body = await readJsonBody(req);
         const job = jobs.enqueue({
           type: 'build-site',
-          title: '本地静态构建验证 (astro build + pagefind)',
+          title: '本地静态构建验证',
           task: async ({ onLog, signal }) =>
             buildRunner(config, {
               refreshAnime: Boolean(body.refreshAnime),
@@ -662,7 +1023,13 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
 
       if (method === 'POST' && pathname === '/api/pipeline/publish') {
         const body = await readJsonBody(req);
-        const slug = String(body.slug || '').trim();
+        const singleSlug = String(body.slug || '').trim();
+        const targetSlugs = Array.isArray(body.slugs)
+          ? [...new Set(body.slugs.map((s) => String(s || '').trim()).filter(Boolean))]
+          : singleSlug
+            ? [singleSlug]
+            : [];
+        const flipDrafts = body.flipDrafts !== false;
         const deployPages = body.deployPages !== false;
         const gitArchive = body.gitArchive !== false;
         const gitPush =
@@ -673,7 +1040,13 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
             ? Boolean(body.runIndexNow)
             : config.deploy.runIndexNowOnPublish;
 
-        const jobTitle = slug ? `正式发布: ${slug}` : '正式构建并发布整站';
+        const jobTitle =
+          targetSlugs.length === 1
+            ? `发布: ${targetSlugs[0]}`
+            : targetSlugs.length > 1
+              ? `批量发布 (${targetSlugs.length} 篇文章)`
+              : '构建并发布整站';
+
         const job = jobs.enqueue({
           type: 'publish',
           title: jobTitle,
@@ -681,38 +1054,41 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
             activePublishLockLabel = jobTitle;
             await waitForAdmittedMutationsToDrain();
 
-            let flippedFromDraft = false;
-            let previousUpdatedDate = '';
-            let publishedSnapshotRevision = '';
-            let resolvedSlug = slug;
+            const flippedRecords = [];
 
             try {
               let buildResult;
               try {
-                if (slug) {
-                  const current = await getPostGroup(config, slug);
-                  resolvedSlug = current.slug;
-                  if (
-                    current.frontmatter.encrypted &&
-                    !String(current.frontmatter.password || '').trim()
-                  ) {
-                    throw new Error(`文章 ${slug} 启用了密码保护但未填写密码，已阻止公开构建。`);
-                  }
-                  if (current.frontmatter.draft) {
-                    previousUpdatedDate = current.frontmatter.updated;
-                    onLog(`将文章 ${current.slug} 及其多语言变体切换为正式发布态 (draft: false)...`);
-                    const publishedGroup = await savePostSource(config, {
-                      slug: current.slug,
-                      expectedRevision: current.revision,
-                      frontmatter: {
-                        ...current.frontmatter,
-                        draft: false,
-                        updated: new Date().toISOString().slice(0, 10),
-                      },
-                      body: current.body,
-                    });
-                    flippedFromDraft = true;
-                    publishedSnapshotRevision = publishedGroup.revision;
+                if (flipDrafts && targetSlugs.length > 0) {
+                  for (const itemSlug of targetSlugs) {
+                    const current = await getPostGroup(config, itemSlug);
+                    if (
+                      current.frontmatter.encrypted &&
+                      !String(current.frontmatter.password || '').trim()
+                    ) {
+                      throw new Error(
+                        `文章 ${current.slug} 启用了密码保护但未填写密码，已阻止公开构建。`
+                      );
+                    }
+                    if (current.frontmatter.draft) {
+                      const prevUpdated = current.frontmatter.updated;
+                      onLog(`将文章 ${current.slug} 切换为正式发布态 (draft: false)...`);
+                      const publishedGroup = await savePostSource(config, {
+                        slug: current.slug,
+                        expectedRevision: current.revision,
+                        frontmatter: {
+                          ...current.frontmatter,
+                          draft: false,
+                          updated: new Date().toISOString().slice(0, 10),
+                        },
+                        body: current.body,
+                      });
+                      flippedRecords.push({
+                        slug: current.slug,
+                        previousUpdatedDate: prevUpdated,
+                        publishedSnapshotRevision: publishedGroup.revision,
+                      });
+                    }
                   }
                 }
 
@@ -731,35 +1107,34 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
                   onLog('已跳过 Cloudflare Pages 上传（仅本地构建）');
                 }
               } catch (error) {
-                if (flippedFromDraft && resolvedSlug) {
+                for (const rec of flippedRecords.reverse()) {
                   try {
-                    const latest = await getPostGroup(config, resolvedSlug);
+                    const latest = await getPostGroup(config, rec.slug);
                     if (!latest.frontmatter.draft) {
                       await savePostSource(config, {
                         slug: latest.slug,
-                        expectedRevision: publishedSnapshotRevision || latest.revision,
+                        expectedRevision: rec.publishedSnapshotRevision || latest.revision,
                         frontmatter: {
                           ...latest.frontmatter,
                           draft: true,
-                          updated: previousUpdatedDate,
+                          updated: rec.previousUpdatedDate,
                         },
                         body: latest.body,
                       });
-                      onLog(`构建或部署失败，已自动恢复 ${resolvedSlug} 的草稿状态 (draft: true)`);
+                      onLog(`构建或部署失败，已自动恢复 ${rec.slug} 的草稿状态 (draft: true)`);
                     }
                   } catch (rollbackErr) {
-                    onLog(`恢复草稿状态失败: ${rollbackErr.message}`);
+                    onLog(`恢复草稿状态失败 (${rec.slug}): ${rollbackErr.message}`);
                   }
                 }
                 throw error;
               }
 
-              // Post-deploy IndexNow runs outside draft-rollback block because Cloudflare Pages already received dist
               if (deployPages && runIndexNow) {
                 try {
                   await indexNowRunner(config, { onLog, signal });
                 } catch (indexNowErr) {
-                  onLog(`IndexNow 提交警告 (不影响已发布的 Pages 站点): ${indexNowErr.message}`);
+                  onLog(`IndexNow 提交警告 (不影响已发布站点): ${indexNowErr.message}`);
                 }
               }
 
@@ -767,8 +1142,8 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
               if (gitArchive) {
                 const commitMessage =
                   String(body.commitMessage || '').trim() ||
-                  (resolvedSlug
-                    ? `post: publish ${resolvedSlug}`
+                  (targetSlugs.length === 1
+                    ? `post: publish ${targetSlugs[0]}`
                     : 'chore(content): publish content update');
                 archiveResult = await archiveRunner(config, {
                   commitMessage,
@@ -779,7 +1154,8 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
               }
 
               return {
-                slug: resolvedSlug || null,
+                slug: targetSlugs.length === 1 ? targetSlugs[0] : null,
+                slugs: targetSlugs,
                 distDir: buildResult.distDir,
                 deployed: deployPages,
                 git: archiveResult,
@@ -825,6 +1201,10 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
     jobs,
     previewManager,
     async close() {
+      for (const fg of [...inFlightForeground]) {
+        fg.ac.abort(new Error('Studio server shutting down'));
+      }
+      await Promise.allSettled([...inFlightForeground].map((fg) => fg.promise));
       await jobs.shutdown();
       await waitForAdmittedMutationsToDrain();
       await previewManager.stop();

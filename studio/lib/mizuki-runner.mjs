@@ -213,6 +213,31 @@ export class PreviewServerManager {
     this.logs = [];
     this.starting = false;
     this.startPromise = null;
+    this.idleTimer = null;
+    this.lastActivityAt = 0;
+  }
+
+  clearIdleTimer() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  touchActivity() {
+    this.lastActivityAt = Date.now();
+    this.clearIdleTimer();
+    const idleMin = Number(this.config.astroPreviewIdleMinutes ?? 15);
+    if (!this.child || !(idleMin > 0)) return;
+    const idleMs = Math.max(1_000, idleMin * 60_000);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.child) {
+        this.appendLog(`预览进程已闲置 ${idleMin} 分钟，自动休眠释放内存...`);
+        this.stop().catch(() => {});
+      }
+    }, idleMs);
+    this.idleTimer.unref?.();
   }
 
   appendLog(line) {
@@ -224,6 +249,15 @@ export class PreviewServerManager {
     }
   }
 
+  hasLaunchConfigChanged() {
+    if (!this.child || !this.launchedSpec) return false;
+    return (
+      this.launchedSpec.port !== this.config.astroPreviewPort ||
+      this.launchedSpec.host !== this.config.astroPreviewHost ||
+      this.launchedSpec.siteDir !== this.config.mizukiSiteDir
+    );
+  }
+
   async getStatus() {
     const listening = await isPortOpen(
       this.config.astroPreviewPort,
@@ -232,10 +266,11 @@ export class PreviewServerManager {
     return {
       running: listening,
       listening,
-      managed: Boolean(this.child),
+      managed: Boolean(this.child) && !this.hasLaunchConfigChanged(),
       starting: this.starting,
       host: this.config.astroPreviewHost,
       port: this.config.astroPreviewPort,
+      idleMinutes: Number(this.config.astroPreviewIdleMinutes ?? 15),
       logs: this.logs.slice(-60),
     };
   }
@@ -249,6 +284,13 @@ export class PreviewServerManager {
     this.starting = true;
     this.startPromise = (async () => {
       try {
+        if (this.hasLaunchConfigChanged()) {
+          this.appendLog(
+            `预览启动参数已变更 (:${this.launchedSpec?.port} -> :${this.config.astroPreviewPort})，正在重启托管预览进程...`
+          );
+          await this.stop();
+        }
+
         const alreadyOpen = await isPortOpen(
           this.config.astroPreviewPort,
           this.config.astroPreviewHost
@@ -311,11 +353,17 @@ export class PreviewServerManager {
         });
 
         this.child = child;
+        this.launchedSpec = {
+          port: this.config.astroPreviewPort,
+          host: this.config.astroPreviewHost,
+          siteDir: this.config.mizukiSiteDir,
+        };
         child.on('error', (err) => {
           spawnError = err;
           this.appendLog(`预览进程启动失败: ${err.message}`);
           if (this.child === child) {
             this.child = null;
+            this.launchedSpec = null;
           }
         });
         child.stdout.on('data', (chunk) => {
@@ -332,6 +380,7 @@ export class PreviewServerManager {
           this.appendLog(`预览进程已退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'})`);
           if (this.child === child) {
             this.child = null;
+            this.launchedSpec = null;
           }
         });
 
@@ -362,6 +411,7 @@ export class PreviewServerManager {
           );
         }
 
+        this.touchActivity();
         return this.getStatus();
       } finally {
         this.starting = false;
@@ -373,6 +423,7 @@ export class PreviewServerManager {
   }
 
   async stop() {
+    this.clearIdleTimer();
     if (!this.child) {
       return this.getStatus();
     }
@@ -410,6 +461,7 @@ export class PreviewServerManager {
     });
     if (this.child === child) {
       this.child = null;
+      this.launchedSpec = null;
     }
     return this.getStatus();
   }
