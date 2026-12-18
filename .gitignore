@@ -1,0 +1,7 @@
+.DS_Store
+studio/node_modules/
+studio/.env
+studio/.state/
+data/bangumi-data.json
+data/eroge-bangumi-data.json
+data/bilibili-data.json
