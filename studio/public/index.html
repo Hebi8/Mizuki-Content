@@ -1,369 +1,341 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-palette="cool" data-mode="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mizuki Studio</title>
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'" />
+  <script async src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" onload="window.dispatchEvent(new Event('katex-ready'))"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <span class="brand">Mizuki Studio</span>
-      <nav class="nav-tabs" id="mainNav">
-        <button class="nav-tab active" data-section="posts">文章</button>
-        <button class="nav-tab" data-section="diary">动态 Diary</button>
-        <button class="nav-tab" data-section="projects">项目</button>
-        <button class="nav-tab" data-section="friends">友链</button>
-        <button class="nav-tab" data-section="about">关于</button>
-      </nav>
-    </div>
+  <input type="file" id="hiddenImagePicker" accept="image/*,.heic,.heif" class="hidden" />
 
-    <div class="topbar-right">
-      <button class="status-pill" id="r2StatusBadge" title="图片存储模式">R2 检测中</button>
-      <button class="status-pill" id="previewToggleBtn" title="启停本地 Astro 博客预览服务">预览未启动</button>
-      <button class="status-pill" id="jobsDrawerBtn" title="查看后台翻译与构建日志">
-        <span class="dot idle" id="jobDot"></span>
-        <span id="jobSummaryText">后台空闲</span>
+  <div class="shell">
+    <!-- Top Header -->
+    <header class="thead">
+      <button type="button" class="ib on" id="toggleLeftBtn" data-action="toggle-left" title="侧栏">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M7.5 3.5v13"/></svg>
       </button>
-      <button class="btn ghost" id="globalPublishBtn" title="构建整站 dist 并部署">整站构建/发布</button>
-    </div>
-  </header>
+      <div class="crumb">
+        <span class="crumb-root" id="crumbSection">文章</span>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-leaf mono" id="crumbLeaf">—</span>
+      </div>
+      <span class="save-status">
+        <span class="sd ok" id="saveDot"></span>
+        <span id="saveText">已保存</span>
+      </span>
 
-  <main class="workspace">
-    <!-- POSTS SECTION -->
-    <section class="section-view active" id="section-posts">
-      <aside class="sidebar">
-        <div class="sidebar-header">
-          <input type="search" id="postSearchInput" class="input" placeholder="搜索标题、slug、标签..." />
-          <button class="btn primary" id="newPostBtn">+ 新建</button>
+      <div class="top-actions">
+        <button type="button" class="act-btn" id="rawToggleBtn" data-action="toggle-raw-md">源码</button>
+        <button type="button" class="act-btn" data-action="run-step" data-step="save">保存</button>
+        <button type="button" class="act-btn pri" id="prepActionBtn" data-action="run-step" data-step="prep">同步图片与译文</button>
+        <button type="button" class="act-btn" id="previewActionBtn" data-action="run-step" data-step="preview">本地预览</button>
+        <button type="button" class="act-btn" id="topPublishBtn" data-action="open-publish-review">
+          <span>发布</span>
+          <span class="pub-count-badge hidden" id="pubCountBadge">0</span>
+        </button>
+        <button type="button" class="ib" id="toggleRightBtn" data-action="toggle-right" title="日志">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M12.5 3.5v13"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Workspace -->
+    <div class="workspace" id="workspaceGrid">
+      <aside class="side">
+        <div class="side-inner">
+          <div class="side-nav" id="sectionSwitch">
+            <button type="button" class="on" data-action="switch-section" data-sec="posts">文章</button>
+            <button type="button" data-action="switch-section" data-sec="create">创作</button>
+            <button type="button" data-action="switch-section" data-sec="diary">动态</button>
+            <button type="button" data-action="switch-section" data-sec="pages">页面</button>
+          </div>
+
+          <div class="side-subnav hidden" id="sideSubNav"></div>
+
+          <div class="side-tools" id="sideListTools">
+            <div class="search-row">
+              <input type="search" id="listSearch" class="quiet-input" placeholder="搜索..." />
+              <button type="button" class="btn-mini" data-action="create-item">＋ 新建</button>
+            </div>
+            <div class="filter-strip" id="postFilterStrip">
+              <button type="button" class="filter-btn on" data-action="set-filter" data-filter="all">全部</button>
+              <button type="button" class="filter-btn" data-action="set-filter" data-filter="draft">草稿</button>
+              <button type="button" class="filter-btn" data-action="set-filter" data-filter="stale">待译</button>
+            </div>
+          </div>
+
+          <div class="list-scroll" id="leftItemList"></div>
+
+          <div class="side-foot">
+            <button type="button" class="side-settings-btn" id="openSettingsBtn" data-action="open-settings">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></svg>
+              <span>设置</span>
+            </button>
+          </div>
         </div>
-        <div class="filter-pills" id="postFilterPills">
-          <button class="pill active" data-filter="all">全部</button>
-          <button class="pill" data-filter="draft">草稿</button>
-          <button class="pill" data-filter="published">已发布</button>
-          <button class="pill" data-filter="stale">待翻译</button>
-        </div>
-        <div class="post-list" id="postList"></div>
       </aside>
 
-      <div class="editor-stage" id="postEditorStage">
-        <div class="empty-state" id="postEmptyState">
-          <p>从左侧选择一篇文章，或点击「+ 新建」开始写作</p>
-        </div>
+      <!-- Center Stage -->
+      <main class="stage">
+        <div class="stage-scroll" id="stageScroll">
+          <!-- 1. POSTS VIEW -->
+          <div class="corridor" id="viewPosts">
+            <div id="postEmptyHint" class="hidden" style="padding:48px 0;text-align:center;color:var(--muted);">
+              从左侧选择一篇文章，或点击「＋ 新建」开始写作
+            </div>
 
-        <div class="editor-shell hidden" id="postEditorShell">
-          <!-- 4-Step Pipeline Header -->
-          <div class="pipeline-bar">
-            <div class="inline-group">
-              <div class="lang-tabs" id="postLangTabs">
-                <button class="lang-tab active" data-lang="source">源稿 (zh-CN)</button>
-                <button class="lang-tab" data-lang="en">English (.en.md)</button>
-                <button class="lang-tab" data-lang="ja">日本語 (.ja.md)</button>
+            <div id="postEditorWrap">
+              <div id="postCoverSlot"></div>
+
+              <div class="doc-eyebrow">
+                <div class="eyebrow-left">
+                  <button type="button" class="status-badge is-draft" id="draftToggleBtn" data-action="toggle-draft">
+                    <span class="sd wait" id="draftDot"></span>
+                    <span id="draftLabel">草稿</span>
+                  </button>
+                  <div class="lang-pills" id="localeTabs">
+                    <button type="button" class="on" data-action="set-locale" data-loc="zh">中文</button>
+                    <button type="button" data-action="set-locale" data-loc="en">EN <span id="locEnDot">·</span></button>
+                    <button type="button" data-action="set-locale" data-loc="ja">JA <span id="locJaDot">·</span></button>
+                  </div>
+                  <button type="button" class="quiet-link-btn hidden" id="retranslateOneBtn" data-action="retranslate-current-locale" style="color:var(--accent);">重译当前语种</button>
+                </div>
+                <div class="eyebrow-right">
+                  <button type="button" class="quiet-link-btn" id="metaModeBtn" data-action="toggle-yaml-mode">Frontmatter</button>
+                  <button type="button" class="quiet-link-btn" id="deletePostBtn" data-action="delete-current-post">删除</button>
+                </div>
               </div>
-              <button class="btn ghost small hidden" id="retranslateVariantBtn" title="仅强制重新翻译当前所选语种">重译当前语种</button>
-            </div>
 
-            <div class="pipeline-actions">
-              <span class="save-indicator" id="saveIndicator">已保存</span>
-              <button class="btn" id="savePostBtn" title="快捷键 Cmd/Ctrl + S">1. 保存草稿</button>
-              <button class="btn" id="preparePostBtn" title="上传本地图片到 R2 并调用本地 Codex 增量翻译缺失或过期的语种">2. 媒体同步 &amp; 翻译</button>
-              <button class="btn" id="splitPreviewBtn" title="在右侧分栏或新标签打开本地 Mizuki 真实页面">3. 本地预览验收</button>
-              <button class="btn primary" id="publishPostBtn" title="切换正式态、本地构建 dist、直传 Cloudflare Pages 并归档 Git">4. 正式发布</button>
-            </div>
-          </div>
+              <div id="metaFormWrap">
+                <textarea id="titleInput" class="doc-title-input" rows="1" placeholder="无标题文章"></textarea>
 
-          <!-- Frontmatter Form -->
-          <div class="frontmatter-card">
-            <div class="fm-row-main">
-              <label class="field grow">
-                <span>标题</span>
-                <input type="text" id="fmTitle" class="input" placeholder="文章标题" />
-              </label>
-              <label class="field slug-field" id="fmSlugWrap">
-                <span>Slug</span>
-                <input type="text" id="fmSlug" class="input mono" placeholder="my-post-slug" />
-              </label>
-              <label class="field category-field" id="fmCategoryWrap">
-                <span>分类</span>
-                <select id="fmCategory" class="input"></select>
-              </label>
-              <label class="field toggle-field" id="fmDraftWrap">
-                <span>草稿态</span>
-                <input type="checkbox" id="fmDraft" />
-              </label>
-              <button class="btn ghost small" id="toggleFmDetailBtn">更多元数据 ▾</button>
-            </div>
+                <div class="desc-block">
+                  <div class="desc-head">
+                    <span>摘要</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span id="descCountText">0 字</span>
+                      <button type="button" class="quiet-link-btn" id="genSeoBtn" data-action="generate-seo-desc" style="padding:0 5px;color:var(--accent);">自动提炼</button>
+                    </div>
+                  </div>
+                  <textarea id="descInput" class="desc-textarea" rows="2" placeholder="添加文章摘要..."></textarea>
+                </div>
 
-            <div class="fm-details hidden" id="fmDetails">
-              <div class="fm-grid">
-                <label class="field span-2">
-                  <span>SEO 摘要 (description)</span>
-                  <input type="text" id="fmDescription" class="input" placeholder="一句话概括文章核心内容（重译时默认保留已有手调译文摘要）" />
-                </label>
-                <div class="field span-2" id="fmCoverWrap">
-                  <span>封面图 (image)</span>
-                  <div class="inline-group">
-                    <input type="text" id="fmImage" class="input mono" placeholder="https://r2.dreaife.tokyo/... 或粘贴上传" />
-                    <label class="btn small file-btn">
-                      上传封面
-                      <input type="file" id="coverUploadInput" accept="image/*,.heic,.heif" hidden />
-                    </label>
+                <div class="prop-grid" id="sourceOnlyProps">
+                  <div class="prop-row">
+                    <span class="prop-key">分类</span>
+                    <div class="prop-val">
+                      <button type="button" class="cat-chip" id="catPickerBtn" data-action="open-cat-popover">
+                        <span id="catDisplayText">开荒</span>
+                        <span style="opacity:0.65;">▾</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="prop-row">
+                    <span class="prop-key">路由</span>
+                    <div class="prop-val">
+                      <span class="mono" style="color:var(--faint);">/posts/</span>
+                      <input type="text" id="slugInput" class="inline-mono-input mono" placeholder="post-slug" />
+                    </div>
+                  </div>
+                  <div class="prop-row span-2">
+                    <span class="prop-key" style="padding-top:3px;">标签</span>
+                    <div class="prop-val" id="tagsContainer"></div>
+                  </div>
+                  <div class="prop-row">
+                    <span class="prop-key">日期</span>
+                    <div class="prop-val">
+                      <button type="button" id="dateInput" class="ymd-trigger" data-action="open-ymd-picker" data-ymd-target="post">
+                        <span id="postDateText">—</span>
+                        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M5 1.8v2.2M11 1.8v2.2M2 6.5h12"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="prop-row">
+                    <span class="prop-key">属性</span>
+                    <div class="prop-val" style="gap:12px;">
+                      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg2);cursor:pointer;">
+                        <input type="checkbox" id="pinnedCheck" /> 置顶
+                      </label>
+                      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg2);cursor:pointer;">
+                        <input type="checkbox" id="encryptedCheck" /> 加密
+                      </label>
+                      <input type="text" id="passwordInput" class="quiet-input mono hidden" placeholder="密码" style="height:22px;max-width:105px;" />
+                    </div>
                   </div>
                 </div>
-                <label class="field" id="fmPublishedWrap">
-                  <span>发布日期</span>
-                  <input type="date" id="fmPublished" class="input" />
-                </label>
-                <label class="field" id="fmUpdatedWrap">
-                  <span>更新日期</span>
-                  <input type="date" id="fmUpdated" class="input" />
-                </label>
-                <label class="field" id="fmPermalinkWrap">
-                  <span>Permalink (默认同 slug)</span>
-                  <input type="text" id="fmPermalink" class="input mono" placeholder="留空则使用 /posts/<slug>/" />
-                </label>
-                <div class="field inline-checks" id="fmFlagsWrap">
-                  <label><input type="checkbox" id="fmPinned" /> 置顶</label>
-                  <label><input type="checkbox" id="fmEncrypted" /> 密码加密</label>
-                  <input type="text" id="fmPassword" class="input small-input hidden" placeholder="访问密码" />
-                </div>
               </div>
 
-              <div class="tags-section" id="fmTagsWrap">
-                <div class="tags-header">
-                  <span>标签 Tags</span>
-                  <button class="btn ghost tiny" id="openAddTaxonomyBtn">+ 新增注册分类/标签</button>
-                  <button class="btn danger-ghost tiny" id="deletePostBtn">删除文章</button>
-                </div>
-                <div class="tag-chips" id="fmTagChips"></div>
+              <div id="metaYamlWrap" class="hidden">
+                <textarea id="yamlTextarea" class="raw-md-box" readonly spellcheck="false"></textarea>
+              </div>
+
+              <div class="header-divider"></div>
+
+              <div class="wys-toolbar" id="wysToolbar">
+                <button type="button" class="qchip accent-hint" data-action="insert-card-node">＋ 卡片原语</button>
+                <button type="button" class="qchip accent-hint" data-action="insert-math-node">∑ 数学公式</button>
+                <button type="button" class="qchip" data-action="pick-inline-image">插入图片</button>
+                <span style="margin-left:auto;font-size:11px;color:var(--faint);">直接编辑渲染态正文 · 打 <code class="mono">::</code> 插入卡片 · 粘贴/拖入图片自动上传</span>
+              </div>
+
+              <div id="wysSurface" class="wys-surface"></div>
+              <textarea id="rawMdTextarea" class="raw-md-box hidden" spellcheck="false"></textarea>
+            </div>
+          </div>
+
+          <!-- 2. CREATE (PROJECTS & ARTWORKS) -->
+          <div class="corridor hidden" id="viewCreate">
+            <div id="projectEditorPane"></div>
+            <div id="artworkEditorPane" class="hidden"></div>
+          </div>
+
+          <!-- 3. DIARY -->
+          <div class="corridor hidden" id="viewDiary">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <h2 style="margin:0;font-size:18px;font-weight:650;">动态</h2>
+              <button type="button" class="btn-mini" data-action="translate-all-diaries">补齐全部译文</button>
+            </div>
+            <div style="padding:13px 15px;border-radius:10px;background:var(--panel);border:1px solid var(--line2);margin-bottom:18px;">
+              <textarea id="newDiaryText" class="desc-textarea" rows="2" placeholder="写一条新动态..."></textarea>
+              <div id="newDiaryThumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+                <button type="button" class="btn-mini" data-action="pick-diary-image">＋ 配图</button>
+                <button type="button" class="btn-primary-pill" data-action="add-diary">发布</button>
               </div>
             </div>
+            <div id="diaryEditorList" style="display:flex;flex-direction:column;gap:10px;"></div>
           </div>
 
-          <!-- Directive Toolbar & Smart Hint Strip -->
-          <div class="directive-toolbar">
-            <span class="toolbar-label">Mizuki 原语:</span>
-            <button class="chip-btn" data-directive="x">::x</button>
-            <button class="chip-btn" data-directive="tg">::tg</button>
-            <button class="chip-btn" data-directive="github">::github</button>
-            <button class="chip-btn" data-directive="site">::site</button>
-            <button class="chip-btn" data-directive="grid">:::grid</button>
-            <button class="chip-btn" data-directive="tip">:::tip</button>
-            <button class="chip-btn" data-directive="warning">:::warning</button>
-            <button class="chip-btn" data-directive="note">:::note</button>
-            <label class="chip-btn file-btn">
-              贴图/上传
-              <input type="file" id="inlineImageInput" accept="image/*,.heic,.heif" multiple hidden />
-            </label>
-            <span class="toolbar-hint">支持直接 Cmd+V 粘贴截图、拖入 HEIC 照片、行首输入 <code>/</code> 呼出原语菜单</span>
-          </div>
-
-          <div class="directive-hints hidden" id="directiveHintsBar"></div>
-
-          <!-- Split Editor & Live Preview -->
-          <div class="editor-panes" id="editorPanes">
-            <div class="code-pane">
-              <textarea
-                id="markdownTextarea"
-                class="markdown-editor"
-                spellcheck="false"
-                placeholder="在此输入 Markdown 正文...&#10;- 行首输入 / 快速插入 ::x / ::tg / ::github / :::warning 等 Mizuki 原语&#10;- 直接粘贴图片或拖入照片自动上传并插入链接&#10;- 独立成行粘贴 x.com / t.me / github.com 链接会自动提示转为卡片原语"
-              ></textarea>
-              <div class="slash-menu hidden" id="slashMenu"></div>
-            </div>
-
-            <div class="preview-pane hidden" id="livePreviewPane">
-              <div class="preview-toolbar">
-                <div class="preview-locale-btns" id="previewLocaleBtns">
-                  <button class="pill active" data-preview-loc="cn">CN</button>
-                  <button class="pill" data-preview-loc="en">EN</button>
-                  <button class="pill" data-preview-loc="jp">JP</button>
-                </div>
-                <span class="preview-url mono" id="previewUrlText"></span>
-                <div class="preview-actions">
-                  <button class="btn ghost tiny" id="reloadIframeBtn">刷新</button>
-                  <a class="btn ghost tiny" id="openExternalPreviewLink" target="_blank" rel="noopener">新窗口 ↗</a>
-                  <button class="btn ghost tiny" id="closePreviewPaneBtn">收起</button>
-                </div>
-              </div>
-              <iframe id="previewIframe" class="preview-iframe" title="Mizuki Live Preview"></iframe>
-            </div>
+          <!-- 4. PAGES (FRIENDS & ABOUT) -->
+          <div class="corridor hidden" id="viewPages">
+            <div id="friendsEditorPane"></div>
+            <div id="aboutEditorPane" class="hidden"></div>
           </div>
         </div>
-      </div>
-    </section>
+      </main>
 
-    <!-- DIARY SECTION -->
-    <section class="section-view" id="section-diary">
-      <div class="center-corridor">
-        <div class="card">
-          <div class="card-header">
-            <h2>快速发布动态 (Diary)</h2>
-            <div class="inline-group">
-              <a class="btn ghost small" id="previewDiaryLink" target="_blank" rel="noopener">在本地预览打开 /diary/ ↗</a>
-              <button class="btn small" id="translateDiaryBtn">增量补齐全部 Diary 译文</button>
+      <!-- Right Activity & Preview Drawer -->
+      <aside class="rdrawer">
+        <div class="rdrawer-scroll">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:12.5px;">预览与任务日志</strong>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="quiet-link-btn hidden" id="stopPreviewBtn" data-action="stop-preview" style="color:var(--warn);">停用预览</button>
+              <button type="button" class="quiet-link-btn" data-action="clear-logs">清空</button>
             </div>
           </div>
-          <textarea id="diaryQuickContent" class="input textarea-short" placeholder="写点当下的想法...（支持直接拖入或上传配图，点发布后自动追加进 data/diary.ts 并在后台翻译为 EN / JA）"></textarea>
-          <div class="diary-compose-bar">
-            <div class="inline-group">
-              <label class="btn small file-btn">
-                + 添加配图 (支持 HEIC)
-                <input type="file" id="diaryImageInput" accept="image/*,.heic,.heif" multiple hidden />
-              </label>
-              <label class="inline-check"><input type="checkbox" id="diaryAutoTranslate" checked /> 后台自动翻译 EN / JA</label>
-            </div>
-            <button class="btn primary" id="diarySubmitBtn">添加动态</button>
-          </div>
-          <div class="thumb-strip" id="diaryPendingImages"></div>
+          <div class="log-stream" id="pipelineLogs"></div>
         </div>
-
-        <div class="diary-list" id="diaryList"></div>
-      </div>
-    </section>
-
-    <!-- PROJECTS SECTION -->
-    <section class="section-view" id="section-projects">
-      <div class="center-corridor">
-        <div class="card">
-          <div class="card-header">
-            <h2>项目展示 (data/projects.ts)</h2>
-            <div class="inline-group">
-              <button class="btn small" id="addProjectBtn">+ 新增项目</button>
-              <button class="btn small" id="translateProjectsBtn">保存并增量翻译 EN / JA</button>
-              <button class="btn primary small" id="saveProjectsBtn">保存 projects.ts</button>
-            </div>
-          </div>
-          <div id="projectsList" class="structured-list"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- FRIENDS SECTION -->
-    <section class="section-view" id="section-friends">
-      <div class="center-corridor">
-        <div class="card">
-          <div class="card-header">
-            <h2>友情链接 (data/friends.ts)</h2>
-            <div class="inline-group">
-              <button class="btn small" id="addFriendBtn">+ 新增友链</button>
-              <button class="btn primary small" id="saveFriendsBtn">保存 friends.ts</button>
-            </div>
-          </div>
-          <div id="friendsList" class="structured-list"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ABOUT SECTION -->
-    <section class="section-view" id="section-about">
-      <div class="center-corridor">
-        <div class="card">
-          <div class="card-header">
-            <h2>关于页面 (spec/about.md)</h2>
-            <div class="inline-group">
-              <button class="btn small" id="translateAboutBtn">保存并调用 Codex 翻译 EN / JA</button>
-              <button class="btn primary small" id="saveAboutBtn">保存 About</button>
-            </div>
-          </div>
-          <div class="lang-tabs" id="aboutLangTabs">
-            <button class="lang-tab active" data-about-lang="source">中文 (about.md)</button>
-            <button class="lang-tab" data-about-lang="en">English (about.en.md)</button>
-            <button class="lang-tab" data-about-lang="ja">日本語 (about.ja.md)</button>
-          </div>
-          <textarea id="aboutTextarea" class="markdown-editor about-editor" spellcheck="false"></textarea>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <!-- BACKGROUND JOBS DRAWER -->
-  <aside class="drawer hidden" id="jobsDrawer">
-    <div class="drawer-header">
-      <h3>后台流水线任务</h3>
-      <button class="btn ghost small" id="closeJobsDrawerBtn">关闭</button>
+      </aside>
     </div>
-    <div class="drawer-body" id="jobsDrawerBody"></div>
-  </aside>
 
-  <!-- PUBLISH MODAL -->
-  <div class="modal-backdrop hidden" id="publishModal">
-    <div class="modal">
-      <h3 id="publishModalTitle">正式发布</h3>
-      <p class="muted" id="publishModalDesc"></p>
-      <div class="modal-options">
-        <label><input type="checkbox" id="pubDeployPages" checked /> 本地构建 <code>dist</code> 并通过 Wrangler 直传 Cloudflare Pages</label>
-        <label><input type="checkbox" id="pubRefreshAnime" /> 构建前强制刷新 Bangumi / Galgame 远端列表（缺失时会自动补齐）</label>
-        <label><input type="checkbox" id="pubRunIndexNow" /> 部署后提交 IndexNow 搜索收录通知</label>
-        <label><input type="checkbox" id="pubGitArchive" checked /> 自动提交 <code>Mizuki-Content</code> Git 归档</label>
-        <label><input type="checkbox" id="pubGitPush" checked /> 同时 <code>git push</code> 同步至 GitHub 远端（不会触发重复 Action 构建）</label>
-        <label class="field">
-          <span>Git Commit 备注</span>
-          <input type="text" id="pubCommitMsg" class="input mono" />
-        </label>
+    <!-- Bottom Status Bar -->
+    <footer class="footbar">
+      <div class="foot-left">
+        <span id="storageReadout"><span class="sd wait" style="margin-right:5px;"></span>本地图片</span>
+        <span>·</span>
+        <span id="previewReadout">预览休眠</span>
       </div>
-      <div class="modal-footer">
-        <button class="btn ghost" id="cancelPublishModalBtn">取消</button>
-        <button class="btn primary" id="confirmPublishModalBtn">开始构建并发布</button>
+      <div class="foot-right">
+        <span id="wordCountReadout">0 字</span>
+        <span>·</span>
+        <button type="button" class="foot-btn on" id="palCoolBtn" data-action="set-palette" data-pal="cool">冷灰</button>
+        <button type="button" class="foot-btn" id="palWarmBtn" data-action="set-palette" data-pal="warm">暖纸</button>
+        <span>·</span>
+        <button type="button" class="foot-btn" id="themeToggleBtn" data-action="toggle-theme">深色</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Floating Node Popover (Math / Card / Link / Image / Rich Block) -->
+  <div class="node-popover hidden" id="nodePopover"></div>
+
+  <!-- Caret Autocomplete Menu for :: / ：： -->
+  <div class="caret-menu hidden" id="caretMenu">
+    <div class="cmenu-head">
+      <span>插入卡片或提示块</span>
+      <span class="mono">↑↓ · ↵</span>
+    </div>
+    <div id="caretMenuList"></div>
+  </div>
+
+  <!-- Category Selector Popover with Prefix Filter -->
+  <div class="cat-popover hidden" id="catPopover">
+    <div style="margin-bottom:5px;">
+      <input type="text" id="catFilterInput" class="quiet-input" placeholder="输入前缀筛选或回车新建..." style="width:100%;height:26px;" />
+    </div>
+    <div id="catOptionsList"></div>
+  </div>
+
+  <!-- Prefix Autocomplete Menu for Tags & TechStack -->
+  <div class="tag-suggest-menu hidden" id="tagSuggestMenu"></div>
+
+  <!-- Custom Theme-Adapted YYYY-MM-DD Calendar Popover -->
+  <div class="ymd-popover hidden" id="datePickerPopover"></div>
+
+  <!-- Centered 2-Pane Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="settings-dialog">
+      <nav class="sdialog-nav" id="settingsSubNav">
+        <div class="sdialog-nav-title">设置</div>
+        <button type="button" class="on" data-action="set-settings-tab" data-stab="site">主站与发布</button>
+        <button type="button" data-action="set-settings-tab" data-stab="llm">翻译与模型</button>
+        <button type="button" data-action="set-settings-tab" data-stab="s3">图片存储</button>
+        <button type="button" data-action="set-settings-tab" data-stab="taxonomy">分类与标签</button>
+      </nav>
+      <div class="sdialog-body">
+        <div class="sdialog-head">
+          <strong id="settingsPaneTitle" style="font-size:14px;">主站与发布</strong>
+          <button type="button" class="ib" data-action="close-settings" title="关闭">✕</button>
+        </div>
+        <div class="sdialog-scroll" id="settingsContentPane"></div>
       </div>
     </div>
   </div>
 
-  <!-- TAXONOMY MODAL -->
-  <div class="modal-backdrop hidden" id="taxonomyModal">
-    <div class="modal">
-      <h3>新增注册分类或标签 (data/post-taxonomy.mjs)</h3>
-      <div class="modal-options">
-        <label class="field">
-          <span>类型</span>
-          <select id="taxKind" class="input">
-            <option value="tags">标签 (Tag)</option>
-            <option value="categories">分类 (Category)</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>规范 Key (小写字母/数字/连字符，如 rust-async)</span>
-          <input type="text" id="taxKey" class="input mono" placeholder="rust-async" />
-        </label>
-        <label class="field">
-          <span>简体中文显示名 (zh_CN)</span>
-          <input type="text" id="taxZh" class="input" placeholder="Rust 异步" />
-        </label>
-        <label class="field">
-          <span>英文显示名 (en)</span>
-          <input type="text" id="taxEn" class="input" placeholder="Async Rust" />
-        </label>
-        <label class="field">
-          <span>日文显示名 (ja)</span>
-          <input type="text" id="taxJa" class="input" placeholder="非同期Rust" />
-        </label>
+  <!-- Pre-Publish Changes Directory & Content Inspection Modal -->
+  <div class="modal-backdrop hidden" id="publishReviewModal">
+    <div class="pub-dialog">
+      <div class="pub-head">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <strong style="font-size:15px;">本次发布变更清单</strong>
+          <span id="pubSummarySub" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="pub-filters" id="pubFilterBar"></div>
+          <button type="button" class="ib" data-action="close-publish-review" title="关闭">✕</button>
+        </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn ghost" id="cancelTaxonomyBtn">取消</button>
-        <button class="btn primary" id="confirmTaxonomyBtn">写入 post-taxonomy.mjs</button>
+
+      <div class="pub-list-scroll" id="pubChangesList"></div>
+
+      <div class="pub-foot">
+        <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2);cursor:pointer;">
+          <input type="checkbox" id="pubFlipDraftsChk" checked /> 将变更中的草稿自动转为正式发布
+        </label>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn-mini" data-action="close-publish-review">返回修改</button>
+          <button type="button" class="btn-primary-pill" id="confirmPublishBtn" data-action="confirm-publish">确认构建并发布</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- DIRECTIVE INPUT MODAL -->
-  <div class="modal-backdrop hidden" id="directiveModal">
-    <div class="modal">
-      <h3 id="directiveModalTitle">插入 Mizuki 原语</h3>
-      <div class="modal-options">
-        <label class="field">
-          <span id="directiveModalLabel">参数</span>
-          <input type="text" id="directiveModalInput" class="input mono" />
-        </label>
-      </div>
-      <div class="modal-footer">
-        <button class="btn ghost" id="cancelDirectiveModalBtn">取消</button>
-        <button class="btn primary" id="confirmDirectiveModalBtn">插入</button>
+  <!-- Token Auth Prompt Modal (Only shown when STUDIO_TOKEN is enabled) -->
+  <div class="modal-backdrop hidden" id="authModal">
+    <div style="width:100%;max-width:360px;background:var(--raised);border:1px solid var(--line2);border-radius:13px;padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
+      <strong style="font-size:14.5px;">输入访问口令</strong>
+      <input type="password" id="authTokenInput" class="finput mono" placeholder="STUDIO_TOKEN" />
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="btn-primary-pill" data-action="submit-auth-token">进入工作台</button>
       </div>
     </div>
   </div>
 
-  <div class="toast hidden" id="toast"></div>
+  <div class="toast-pill hidden" id="toastPill"></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>
