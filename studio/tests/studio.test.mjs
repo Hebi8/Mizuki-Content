@@ -569,14 +569,19 @@ test('spawns only one Astro process on simultaneous PreviewServerManager.start()
     const countFile = path.join(fx.siteDir, 'launch-count.txt');
     await fs.writeFile(
       astroBin,
-      `#!/bin/sh\necho launched >> "${countFile}"\nsleep 0.08\nexit 1\n`,
+      [
+        `#!${process.execPath}`,
+        `const fs = require('node:fs');`,
+        `fs.appendFileSync(${JSON.stringify(countFile)}, 'launched\\n');`,
+        `setTimeout(() => process.exit(1), 80);`,
+      ].join('\n'),
       { mode: 0o755 }
     );
 
     const manager = new PreviewServerManager({
       ...fx.config,
       astroPreviewPort: freePort,
-      astroPreviewStartupTimeoutMs: 1200,
+      astroPreviewStartupTimeoutMs: 5000,
     });
 
     const [r1, r2] = await Promise.allSettled([manager.start(), manager.start()]);
