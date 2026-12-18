@@ -1,176 +1,52 @@
-# Mizuki 博客内容仓库
+# Mizuki 博客内容仓库 (Mizuki-Content)
 
-这是 Mizuki 博客的内容仓库，采用**内容代码分离**架构，独立管理所有文章、数据和图片。
+`Hebi8/Mizuki` 博客的内容真源仓库，采用**内容与主题代码分离**架构，并通过内置的 **`studio/` 本地 Web 写作台**完成日常创作、Mizuki 原语提示、图片转码上 R2、本地 Codex 多语言增量翻译、本地 Astro 预览验收与 Cloudflare Pages `dist` 直传发布。
 
-## 📁 目录结构
+> `studio/` 目录对主站 `scripts/sync-content.js`（仅白名单映射 `posts`、`spec`、`data`、`images`）完全透明，零构建侵入。
 
-```
+## 目录结构
+
+```text
 Mizuki-Content/
-├── posts/              # 博客文章 (Markdown)
-│   ├── *.md            # 单文件形式文章
-│   └── guide/          # 文件夹形式文章
-├── spec/               # 特殊页面
-│   ├── about.md        # 关于页面
-│   └── friends.md      # 友链页面
-├── data/               # 结构化数据
-│   ├── anime.ts        # 番剧数据
-│   ├── devices.ts      # 设备数据
-│   ├── diary.ts        # 日记数据
-│   ├── friends.ts      # 日记数据
-│   ├── projects.ts     # 项目展示
-│   ├── skills.ts       # 技能数据
-│   └── timeline.ts     # 时间线
-├── images/             # 图片资源
-│   ├── posts/          # 文章配图
-│   ├── albums/         # 相册图片
-│   └── diary/          # 日记图片
-└── .github/
-    └── workflows/      # 自动构建触发器
+├── posts/              # 博客文章 (.md 中文源稿 + .en.md / .ja.md 多语言变体)
+├── spec/               # 独立页面 (about.md / about.en.md / about.ja.md / friends.md)
+├── data/               # 结构化数据 (diary.ts / projects.ts / friends.ts / post-taxonomy.mjs / image-previews.json)
+├── images/             # 本地图片资源
+├── studio/             # 本地按需启动的 Web 管理与发布台
+└── .github/            # 多语言缓存状态与手动兜底触发器
 ```
 
-## 🚀 快速开始
-
-### 推荐阅读
-
-1. **[快速参考](docs/QUICK_REFERENCE.md)** - 5 分钟上手 ⚡
-2. **[文章编写指南](docs/WRITING_GUIDE.md)** - 详细写作说明 📝
-3. 参考 `posts/` 目录下的示例文章
-
-### 发布新文章
-
-1. 在 `posts/` 目录创建新的 Markdown 文件
-2. 添加 Frontmatter (文章元数据)
-3. 编写文章内容
-4. 提交并推送
+## 快速启动 (从零在新机器如 Mac Mini 上初始化)
 
 ```bash
-# 创建新文章
-cd posts/
-# 编辑文章...
+# 1. 克隆内容仓库
+git clone https://github.com/Hebi8/Mizuki-Content.git
+cd Mizuki-Content
 
-# 提交
-git add .
-git commit -m "post: 添加新文章"
-git push
+# 2. 一键初始化（自动安装 studio 依赖、生成 studio/.env、拉取同级 ../Mizuki 主站并挂载本地符号链接）
+npm --prefix studio run setup
+
+# 3. 按需填写 studio/.env（R2 图床密钥、Cloudflare Pages 参数；未开启 R2 时图片自动回退存入 images/posts/）
+# 4. 启动本地 Web 写作台（默认 http://127.0.0.1:4322）
+npm --prefix studio start
 ```
 
-### 更新数据
+若希望在局域网或 Tailscale 内网随处打开面板写作，可在 `studio/.env` 中设置：
 
-编辑 `data/` 目录下的对应文件：
-- `anime.ts` - 追番列表
-- `projects.ts` - 项目展示
-- `skills.ts` - 技能树
-- `timeline.ts` - 个人时间线
-
-### 添加图片
-
-将图片放到对应目录：
-- 文章配图 → `images/posts/`
-- 相册图片 → `images/albums/`
-- 日记图片 → `images/diary/`
-
-## 🔄 自动部署
-
-### 问题
-
-推送内容后，站点不会自动更新？
-
-### 解决
-
-配置自动构建触发器，让内容更新时自动重新部署站点。
-
-**5 步快速配置** → 查看 [.github/workflows/README.md](.github/workflows/README.md)
-
-配置完成后，每次推送都会自动触发代码仓库的重新部署！✨
-
-## 📝 文章编写指南
-
-### Frontmatter 格式
-
-每篇文章需要在开头添加 Frontmatter：
-
-```markdown
----
-title: 文章标题
-published: 2024-01-01
-description: 文章描述
-image: /images/posts/cover.jpg
-tags: [标签1, 标签2]
-category: 分类
-draft: false
----
-
-文章正文内容...
+```ini
+STUDIO_HOST=0.0.0.0
+ASTRO_PREVIEW_HOST=0.0.0.0
 ```
 
-### 必填字段
+## 四步写作与发布流
 
-- `title` - 文章标题
-- `published` - 发布日期 (YYYY-MM-DD)
-- `description` - 文章描述 (用于 SEO)
+1. **本地写作 / Draft**：在 Web 面板新建或编辑文章（默认 `draft: true`），支持剪贴板 `Cmd+V` 贴图、拖入 iPhone `HEIC` 原图自动转 JPEG、行首敲 `/` 插入 `::x` / `::tg` / `::github` / `::site` / `:::grid` / `:::warning` 等 Mizuki 原语，裸链自动气泡提示转为卡片原语；也可切换到 **Diary** 页随时快发短动态。
+2. **媒体同步 & 翻译**：后台自动将本地图片去重上传 Cloudflare R2、更新 `data/image-previews.json`，并按源稿哈希增量调用本地 Codex CLI 生成 `.en.md` 与 `.ja.md`（默认保留已有手调 SEO `description`）。
+3. **本地博客预览 Check**：一键拉起本地 `Mizuki` (`astro dev`) 并在右侧分栏或独立标签页实时查看 `CN` / `EN` / `JP` 真实渲染（`astro dev` 下 `draft: true` 文章可直接预览）。
+4. **正式发布**：确认无误后点击「正式发布」，自动将文章及多语言变体置为 `draft: false`、在本地快速完成 `astro build` + `pagefind`、通过 `wrangler pages deploy dist` 直传 Cloudflare Pages，并将 `Mizuki-Content` 提交推送至 GitHub 安静归档（不再触发远端重复 CI 构建）。
 
-### 可选字段
+## 运行测试
 
-- `image` - 封面图片
-- `tags` - 标签数组
-- `category` - 分类
-- `draft` - 是否草稿 (true/false)
-- `lang` - 语言 (zh-cn/en/ja)
-
-### 示例
-
-参考 `posts/` 目录下的示例文章。
-
-## 🔗 关联关系
-
-此内容仓库与代码仓库的关联方式：
-
-### Submodule 模式 (推荐)
-
-代码仓库通过 Git Submodule 引用此仓库：
 ```bash
-# 在代码仓库中
-git submodule add <this-repo-url> content
+npm --prefix studio test
 ```
-
-### 独立模式
-
-代码仓库在构建时自动克隆此仓库的内容。
-
-## 📚 更多文档
-
-### 本仓库文档
-
-- **[快速参考](docs/QUICK_REFERENCE.md)** - 常用操作速查卡片 ⚡
-- **[文章编写指南](docs/WRITING_GUIDE.md)** - 详细的写作指南 📝
-- **[自动构建触发配置](.github/workflows/README.md)** - 自动部署配置 🔄
-
-### 代码仓库文档
-
-- [Mizuki 主文档](https://github.com/matsuzaka-yuki/Mizuki) - 项目总览
-- [部署指南](https://github.com/matsuzaka-yuki/Mizuki/blob/main/docs/DEPLOYMENT.md) - 部署配置
-- [内容分离指南](https://github.com/matsuzaka-yuki/Mizuki/blob/main/docs/CONTENT_SEPARATION.md) - 完整说明
-
-## 💡 提示
-
-### 多人协作
-
-1. 添加协作者: Settings → Collaborators
-2. 设置分支保护: Settings → Branches
-3. 使用 Pull Request 进行内容审核
-
-### 私有内容
-
-如果设为私有仓库：
-- 代码仓库需要配置 SSH 密钥或 Token
-- 详见 [内容分离指南 - 私有仓库配置](https://github.com/matsuzaka-yuki/Mizuki/blob/main/docs/CONTENT_SEPARATION.md#-私有仓库配置)
-
-## 🤝 需要帮助？
-
-- 查看 [代码仓库文档](https://github.com/matsuzaka-yuki/Mizuki)
-- 提交 [Issue](https://github.com/matsuzaka-yuki/Mizuki/issues)
-- 阅读 [自动构建配置](.github/workflows/README.md)
-
----
-
-**Happy Writing!** ✨
