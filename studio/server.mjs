@@ -1055,6 +1055,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
             await waitForAdmittedMutationsToDrain();
 
             const flippedRecords = [];
+            const skippedExcludedSlugs = [];
 
             try {
               let buildResult;
@@ -1062,6 +1063,13 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
                 if (flipDrafts && targetSlugs.length > 0) {
                   for (const itemSlug of targetSlugs) {
                     const current = await getPostGroup(config, itemSlug);
+                    if (current.frontmatter.publishExclude) {
+                      skippedExcludedSlugs.push(current.slug);
+                      onLog(
+                        `跳过已锁定不发布的文章 ${current.slug}（保持 draft: true，排除在线上构建产物之外）`
+                      );
+                      continue;
+                    }
                     if (
                       current.frontmatter.encrypted &&
                       !String(current.frontmatter.password || '').trim()
@@ -1156,6 +1164,7 @@ export function createStudioServer(config = loadStudioConfig(), hooks = {}) {
               return {
                 slug: targetSlugs.length === 1 ? targetSlugs[0] : null,
                 slugs: targetSlugs,
+                skippedExcludedSlugs,
                 distDir: buildResult.distDir,
                 deployed: deployPages,
                 git: archiveResult,

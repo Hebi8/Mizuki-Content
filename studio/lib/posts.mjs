@@ -40,6 +40,7 @@ const SHARED_FRONTMATTER_KEYS = [
   'tags',
   'category',
   'draft',
+  'publishExclude',
   'pinned',
   'priority',
   'comment',
@@ -229,6 +230,7 @@ export function parsePostMarkdown(rawContent) {
         tags: [],
         category: '',
         draft: true,
+        publishExclude: false,
         lang: '',
       },
       extraFrontmatter: {},
@@ -249,6 +251,7 @@ export function parsePostMarkdown(rawContent) {
     'tags',
     'category',
     'draft',
+    'publishExclude',
     'lang',
     'pinned',
     'priority',
@@ -282,7 +285,8 @@ export function parsePostMarkdown(rawContent) {
       ? parsed.tags.map((item) => String(item).trim()).filter(Boolean)
       : [],
     category: parsed.category != null ? String(parsed.category).trim() : '',
-    draft: Boolean(parsed.draft),
+    draft: Boolean(parsed.draft) || Boolean(parsed.publishExclude),
+    publishExclude: Boolean(parsed.publishExclude),
     lang: parsed.lang != null ? String(parsed.lang).trim() : '',
     pinned: Boolean(parsed.pinned),
     priority:
@@ -361,9 +365,12 @@ export function serializePostMarkdown(
     `image: ${yamlQuote(frontmatter.image || '')}`,
     `tags: [${normalizedTax.tags.map(yamlQuote).join(', ')}]`,
     `category: ${yamlQuote(normalizedTax.category || '')}`,
-    `draft: ${frontmatter.draft ? 'true' : 'false'}`,
+    `draft: ${frontmatter.draft || frontmatter.publishExclude ? 'true' : 'false'}`,
   ];
 
+  if (frontmatter.publishExclude) {
+    lines.push('publishExclude: true');
+  }
   if (frontmatter.lang) {
     lines.push(`lang: ${yamlQuote(frontmatter.lang)}`);
   }
@@ -560,6 +567,7 @@ export async function listPostGroups(config) {
       tags: frontmatter.tags,
       category: frontmatter.category,
       draft: frontmatter.draft,
+      publishExclude: Boolean(frontmatter.publishExclude),
       pinned: frontmatter.pinned,
       encrypted: frontmatter.encrypted,
       translationStatus,
@@ -713,12 +721,20 @@ export function savePostSource(config, payload) {
           : previousParsed
             ? previousParsed.frontmatter.permalink
             : cleanSlug.split('/').pop(),
+      publishExclude:
+        incomingFm.publishExclude !== undefined
+          ? Boolean(incomingFm.publishExclude)
+          : Boolean(previousParsed?.frontmatter.publishExclude),
       draft:
-        incomingFm.draft !== undefined
-          ? Boolean(incomingFm.draft)
-          : previousParsed
-            ? previousParsed.frontmatter.draft
-            : true,
+        (incomingFm.publishExclude !== undefined
+          ? Boolean(incomingFm.publishExclude)
+          : Boolean(previousParsed?.frontmatter.publishExclude))
+          ? true
+          : incomingFm.draft !== undefined
+            ? Boolean(incomingFm.draft)
+            : previousParsed
+              ? previousParsed.frontmatter.draft
+              : true,
     };
 
     const nextBody = payload.body !== undefined ? String(payload.body) : previousParsed?.body || '';

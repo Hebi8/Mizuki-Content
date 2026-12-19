@@ -161,7 +161,7 @@ function formatPostSummaryText(parsed) {
   return [
     `标题: ${fm.title || ''}`,
     `摘要: ${fm.description || ''}`,
-    `分类: ${fm.category || ''} | 标签: ${(fm.tags || []).join(', ')} | 草稿: ${Boolean(fm.draft)}${fm.pinned ? ' | 置顶' : ''}${fm.encrypted ? ' | 已加密' : ''}`,
+    `分类: ${fm.category || ''} | 标签: ${(fm.tags || []).join(', ')} | 草稿: ${Boolean(fm.draft)}${fm.publishExclude ? ' | 锁定不发布' : ''}${fm.pinned ? ' | 置顶' : ''}${fm.encrypted ? ' | 已加密' : ''}`,
     `封面: ${fm.image || '(无)'} | 日期: ${fm.published || ''}${fm.updated ? ` (更新 ${fm.updated})` : ''}${fm.permalink ? ` | 路径: ${fm.permalink}` : ''}`,
     '',
     parsed.body || '',
@@ -282,7 +282,7 @@ export async function collectPublishChanges(config) {
 
       let summary = '';
       if (status === 'added') {
-        summary = `${activeMeta.draft ? '新草稿' : '新增文章'}${variantNote}`;
+        summary = `${activeMeta.publishExclude ? '锁定草稿（不发布）' : activeMeta.draft ? '新草稿' : '新增文章'}${variantNote}`;
       } else if (status === 'deleted') {
         summary = `移除文章${variantNote}`;
       } else {
@@ -298,6 +298,9 @@ export async function collectPublishChanges(config) {
           }
           if (headParsed.frontmatter.image !== nowParsed.frontmatter.image) parts.push('封面');
           if (headParsed.frontmatter.draft !== nowParsed.frontmatter.draft) parts.push('发布状态');
+          if (Boolean(headParsed.frontmatter.publishExclude) !== Boolean(nowParsed.frontmatter.publishExclude)) {
+            parts.push('锁定不发');
+          }
           if (
             headParsed.frontmatter.permalink !== nowParsed.frontmatter.permalink ||
             headParsed.frontmatter.published !== nowParsed.frontmatter.published ||
@@ -366,6 +369,8 @@ export async function collectPublishChanges(config) {
         kindLabel: '文章',
         slug,
         isDraft: Boolean(nowParsed?.frontmatter?.draft),
+        wasDraftInHead: Boolean(headParsed?.frontmatter?.draft),
+        publishExclude: Boolean(nowParsed?.frontmatter?.publishExclude),
         path: group.sourceEntry ? sourceRel : group.variants[0]?.entry.path || sourceRel,
         title: activeMeta.title || slug,
         thumb: activeMeta.image || '',

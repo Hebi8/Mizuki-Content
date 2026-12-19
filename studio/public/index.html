@@ -162,7 +162,10 @@
                       <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg2);cursor:pointer;">
                         <input type="checkbox" id="encryptedCheck" /> 加密
                       </label>
-                      <input type="text" id="passwordInput" class="quiet-input mono hidden" placeholder="密码" style="height:22px;max-width:105px;" />
+                      <input type="text" id="passwordInput" class="quiet-input mono hidden" placeholder="密码" style="height:22px;max-width:96px;" />
+                      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg2);cursor:pointer;" title="开启后强制保持草稿，构建与发布时始终排除">
+                        <input type="checkbox" id="publishExcludeCheck" /> 锁定不发
+                      </label>
                     </div>
                   </div>
                 </div>
@@ -314,7 +317,8 @@
 
       <div class="pub-foot">
         <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2);cursor:pointer;">
-          <input type="checkbox" id="pubFlipDraftsChk" checked /> 将变更中的草稿自动转为正式发布
+          <input type="checkbox" id="pubFlipDraftsChk" />
+          <span id="pubFlipDraftsLabel">将已选草稿转为正式发布</span>
         </label>
         <div style="display:flex;align-items:center;gap:8px;">
           <button type="button" class="btn-mini" data-action="close-publish-review">返回修改</button>

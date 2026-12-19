@@ -1831,3 +1831,119 @@ test('hardens Round 3 regressions: AVIF support, truncated PNG decode rejection,
     await fx.cleanup();
   }
 });
+test('enforces publishExclude draft lock, omits publishExclude frontmatter on normal posts, reports wasDraftInHead in /api/changes, and skips locked drafts during batch publish', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+
+  const fx = await createSandboxFixture();
+  await fs.copyFile(
+    path.join(CONTENT_ROOT, 'posts', 'personal-dev-env.md'),
+    path.join(fx.contentDir, 'posts', 'personal-dev-env.md')
+  );
+
+  await execFileAsync('git', ['init'], { cwd: fx.contentDir });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: fx.contentDir });
+  await execFileAsync('git', ['config', 'user.name', 'Studio Test'], { cwd: fx.contentDir });
+  await execFileAsync('git', ['add', '-A'], { cwd: fx.contentDir });
+  await execFileAsync('git', ['commit', '-m', 'baseline-with-historical-draft'], { cwd: fx.contentDir });
+
+  const app = createStudioServer(fx.config, {
+    buildRunner: async () => ({ distDir: path.join(fx.siteDir, 'dist') }),
+    deployRunner: async () => ({ deployed: true }),
+    indexNowRunner: async () => ({ submitted: true }),
+    archiveRunner: async () => ({ committed: false, pushed: false }),
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  try {
+    // 1. Normal post without publishExclude has zero publishExclude YAML noise
+    const normalSaved = await savePostSource(fx.config, {
+      slug: 'ready-to-ship',
+      createOnly: true,
+      frontmatter: {
+        title: 'Ready To Ship',
+        published: '2026-12-19',
+        description: 'Ready post',
+        category: 'notes',
+        tags: ['blog'],
+        draft: true,
+      },
+      body: 'Ship me',
+    });
+    assert.equal(normalSaved.frontmatter.publishExclude, false);
+    const normalRaw = await fs.readFile(path.join(fx.contentDir, 'posts', 'ready-to-ship.md'), 'utf8');
+    assert.equal(normalRaw.includes('publishExclude'), false);
+
+    // 2. Post with publishExclude: true forces draft: true even if draft: false is passed!
+    const lockedSaved = await savePostSource(fx.config, {
+      slug: 'private-scratchpad',
+      createOnly: true,
+      frontmatter: {
+        title: 'Private Scratchpad',
+        published: '2026-12-19',
+        description: 'Never publish',
+        category: 'notes',
+        tags: ['blog'],
+        draft: false,
+        publishExclude: true,
+      },
+      body: 'Private notes',
+    });
+    assert.equal(lockedSaved.frontmatter.publishExclude, true);
+    assert.equal(lockedSaved.frontmatter.draft, true);
+
+    // 3. Edit historical committed draft personal-dev-env.md -> wasDraftInHead is true!
+    const histDoc = await getPostGroup(fx.config, 'personal-dev-env');
+    await savePostSource(fx.config, {
+      slug: 'personal-dev-env',
+      expectedRevision: histDoc.revision,
+      frontmatter: histDoc.frontmatter,
+      body: `${histDoc.body}\n\n补充一段未完草稿笔记。`,
+    });
+
+    const report = await (await fetch(`${base}/api/changes`)).json();
+    const chgNormal = report.changes.find((c) => c.slug === 'ready-to-ship');
+    const chgLocked = report.changes.find((c) => c.slug === 'private-scratchpad');
+    const chgHist = report.changes.find((c) => c.slug === 'personal-dev-env');
+
+    assert.equal(chgNormal.status, 'added');
+    assert.equal(chgNormal.wasDraftInHead, false);
+    assert.equal(chgNormal.publishExclude, false);
+
+    assert.equal(chgLocked.isDraft, true);
+    assert.equal(chgLocked.publishExclude, true);
+
+    assert.equal(chgHist.status, 'modified');
+    assert.equal(chgHist.isDraft, true);
+    assert.equal(chgHist.wasDraftInHead, true);
+
+    // 4. Batch publish passing ['ready-to-ship', 'private-scratchpad'] flips ONLY ready-to-ship and skips private-scratchpad!
+    const pubRes = await (
+      await fetch(`${base}/api/pipeline/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slugs: ['ready-to-ship', 'private-scratchpad'],
+          flipDrafts: true,
+        }),
+      })
+    ).json();
+
+    let job = pubRes.job;
+    for (let i = 0; i < 40 && (job.status === 'queued' || job.status === 'running'); i++) {
+      await new Promise((r) => setTimeout(r, 40));
+      job = (await (await fetch(`${base}/api/jobs/${job.id}`)).json()).job;
+    }
+    assert.equal(job.status, 'succeeded');
+    assert.deepEqual(job.result.skippedExcludedSlugs, ['private-scratchpad']);
+
+    assert.equal((await getPostGroup(fx.config, 'ready-to-ship')).frontmatter.draft, false);
+    assert.equal((await getPostGroup(fx.config, 'private-scratchpad')).frontmatter.draft, true);
+    assert.equal((await getPostGroup(fx.config, 'personal-dev-env')).frontmatter.draft, true);
+  } finally {
+    await app.close();
+    await fx.cleanup();
+  }
+});

@@ -88,6 +88,7 @@ const state = {
     counts: { all: 0, added: 0, modified: 0, deleted: 0 },
     expandedKeys: {},
     viewTabs: {},
+    draftPublishMap: {},
   },
   rawMdMode: false,
   yamlMode: false,
@@ -1339,6 +1340,7 @@ function updateSummaryFromCurrentPost(post = state.currentPost, prevSlug = '') {
     tags: post.frontmatter.tags,
     category: post.frontmatter.category,
     draft: post.frontmatter.draft,
+    publishExclude: Boolean(post.frontmatter.publishExclude),
     pinned: post.frontmatter.pinned,
     encrypted: post.frontmatter.encrypted,
     translationStatus,
@@ -3277,7 +3279,7 @@ function renderLeftList() {
         return `
           <button type="button" class="tree-item ${p.slug === state.activeSlug ? 'on' : ''}" data-action="select-post" data-slug="${escapeHtml(p.slug)}">
             <div class="tree-col">
-              <div class="tree-item-top"><span class="sd ${dot}"></span><span class="tree-title">${escapeHtml(p.title || p.slug)}</span></div>
+              <div class="tree-item-top"><span class="sd ${dot}"></span><span class="tree-title">${escapeHtml(p.title || p.slug)}</span>${p.publishExclude ? '<span class="tree-lock-tag">不发</span>' : ''}</div>
               <div class="tree-sub" style="padding-left:13px;">
                 <span>${escapeHtml(catName)}</span><span>·</span><span class="mono">${escapeHtml(p.published || '')}</span>
                 ${chipsHtml ? `<span class="locale-mini">${chipsHtml}</span>` : ''}
@@ -3489,11 +3491,15 @@ function renderPostEditor(rebuildBody = true) {
   renderPostCoverSlot();
 
   const badge = document.getElementById('draftToggleBtn');
-  badge.className = `status-badge ${fm.draft ? 'is-draft' : 'is-live'}`;
+  badge.className = `status-badge ${fm.draft || fm.publishExclude ? 'is-draft' : 'is-live'}`;
   badge.disabled = !isSource;
   badge.style.opacity = isSource ? '1' : '0.65';
-  document.getElementById('draftDot').className = `sd ${fm.draft ? 'wait' : 'ok'}`;
-  document.getElementById('draftLabel').textContent = fm.draft ? '草稿' : '已发布';
+  document.getElementById('draftDot').className = `sd ${fm.draft || fm.publishExclude ? 'wait' : 'ok'}`;
+  document.getElementById('draftLabel').textContent = fm.publishExclude
+    ? '锁定不发'
+    : fm.draft
+      ? '草稿'
+      : '已发布';
 
   document.querySelectorAll('#localeTabs button').forEach((b) => {
     b.classList.toggle('on', b.dataset.loc === state.activeLocale);
@@ -3517,7 +3523,8 @@ function renderPostEditor(rebuildBody = true) {
       `image: '${fm.image || ''}'`,
       `category: '${fm.category || ''}'`,
       `tags: [${(fm.tags || []).map((t) => `'${t}'`).join(', ')}]`,
-      `draft: ${Boolean(fm.draft)}`,
+      `draft: ${Boolean(fm.draft || fm.publishExclude)}`,
+      fm.publishExclude ? 'publishExclude: true' : null,
       !isSource ? `lang: '${state.activeLocale}'` : null,
       '---',
     ]
@@ -3546,6 +3553,8 @@ function renderPostEditor(rebuildBody = true) {
     document.getElementById('postDateText').textContent = fm.published || todayIsoDate();
     document.getElementById('pinnedCheck').checked = Boolean(fm.pinned);
     document.getElementById('encryptedCheck').checked = Boolean(fm.encrypted);
+    const pubExEl = document.getElementById('publishExcludeCheck');
+    if (pubExEl) pubExEl.checked = Boolean(fm.publishExclude);
     const pwEl = document.getElementById('passwordInput');
     if (document.activeElement !== pwEl) pwEl.value = fm.password || '';
     pwEl.classList.toggle('hidden', !fm.encrypted);
@@ -4199,6 +4208,20 @@ function renderSettingsModal() {
 /* ===================================================================
    Pre-Publish Changes Directory & Inspection Modal
    =================================================================== */
+function isUnlockedDraftChange(c) {
+  return Boolean(c && c.kind === 'post' && c.status !== 'deleted' && c.isDraft && !c.publishExclude && c.slug);
+}
+
+function resolveDraftPublishDecision(c) {
+  if (!isUnlockedDraftChange(c)) return false;
+  if (Object.prototype.hasOwnProperty.call(state.publishReview.draftPublishMap, c.slug)) {
+    return Boolean(state.publishReview.draftPublishMap[c.slug]);
+  }
+  // Safe default: only brand-new drafts (status === 'added') default to publishing;
+  // existing committed drafts (wasDraftInHead) or posts switched to draft stay as drafts unless explicitly toggled on!
+  return c.status === 'added' && !c.wasDraftInHead;
+}
+
 function renderPublishReviewModal() {
   const modal = document.getElementById('publishReviewModal');
   if (!modal) return;
@@ -4282,29 +4305,69 @@ function renderPublishReviewModal() {
             </div>`;
         }
 
+        let draftActionHtml = '';
+        if (c.kind === 'post' && c.status !== 'deleted' && (c.isDraft || c.publishExclude)) {
+          if (c.publishExclude) {
+            draftActionHtml = `<span class="chg-draft-pill is-locked" title="已在文章属性开启锁定不发，本次构建绝不公开">锁定不发 · 保持草稿</span>`;
+          } else {
+            const willPub = resolveDraftPublishDecision(c);
+            draftActionHtml = willPub
+              ? `<button type="button" class="chg-draft-pill will-pub" data-action="toggle-chg-draft-pub" data-slug="${escapeHtml(c.slug)}" title="点击切换为保持草稿（不公开）">✓ 转为正式发布</button>`
+              : `<button type="button" class="chg-draft-pill keep-draft" data-action="toggle-chg-draft-pub" data-slug="${escapeHtml(c.slug)}" title="点击切换为本次转为正式发布">保持草稿（不发）</button>`;
+          }
+        }
+
         return `
           <div class="chg-card ${expanded ? 'is-expanded' : ''}">
-            <button type="button" class="chg-row" data-action="toggle-chg-item" data-ckey="${escapeHtml(c.key)}">
-              <img class="chg-thumb" src="${escapeHtml(thumbSrc)}" alt="" />
-              <div class="chg-main">
-                <div class="chg-title-row">
-                  <span class="chg-tag ${sm.cls}">${sm.label}</span>
-                  <span class="chg-title ${c.status === 'deleted' ? 'is-del' : ''}">${escapeHtml(c.title)}</span>
+            <div class="chg-row">
+              <button type="button" class="chg-row-hit" data-action="toggle-chg-item" data-ckey="${escapeHtml(c.key)}">
+                <img class="chg-thumb" src="${escapeHtml(thumbSrc)}" alt="" />
+                <div class="chg-main">
+                  <div class="chg-title-row">
+                    <span class="chg-tag ${sm.cls}">${sm.label}</span>
+                    <span class="chg-title ${c.status === 'deleted' ? 'is-del' : ''}">${escapeHtml(c.title)}</span>
+                  </div>
+                  <div class="chg-meta-row">
+                    <span>${escapeHtml(c.kindLabel || '')}</span>
+                    <span>·</span>
+                    <span class="mono">${escapeHtml(c.path || '')}</span>
+                    <span>·</span>
+                    <span>${escapeHtml(c.summary || '')}</span>
+                  </div>
                 </div>
-                <div class="chg-meta-row">
-                  <span>${escapeHtml(c.kindLabel || '')}</span>
-                  <span>·</span>
-                  <span class="mono">${escapeHtml(c.path || '')}</span>
-                  <span>·</span>
-                  <span>${escapeHtml(c.summary || '')}</span>
-                </div>
-              </div>
-              <span class="chg-chevron">▾</span>
-            </button>
+              </button>
+              ${draftActionHtml}
+              <button type="button" class="chg-chevron-btn" data-action="toggle-chg-item" data-ckey="${escapeHtml(c.key)}" aria-label="展开详情">
+                <span class="chg-chevron">▾</span>
+              </button>
+            </div>
             ${detailHtml}
           </div>`;
       })
       .join('');
+  }
+
+  const unlockedDrafts = changes.filter(isUnlockedDraftChange);
+  const lockedDrafts = changes.filter(
+    (c) => c.kind === 'post' && c.status !== 'deleted' && c.publishExclude
+  );
+  const selectedDraftCount = unlockedDrafts.filter((c) => resolveDraftPublishDecision(c)).length;
+
+  const masterChk = document.getElementById('pubFlipDraftsChk');
+  const masterLbl = document.getElementById('pubFlipDraftsLabel');
+  if (masterChk) {
+    masterChk.disabled = unlockedDrafts.length === 0;
+    masterChk.checked = unlockedDrafts.length > 0 && selectedDraftCount === unlockedDrafts.length;
+    masterChk.indeterminate = selectedDraftCount > 0 && selectedDraftCount < unlockedDrafts.length;
+  }
+  if (masterLbl) {
+    if (unlockedDrafts.length === 0 && lockedDrafts.length === 0) {
+      masterLbl.textContent = '当前变更中无待转正草稿';
+    } else if (unlockedDrafts.length === 0) {
+      masterLbl.textContent = `${lockedDrafts.length} 篇草稿已锁定不发（保持草稿）`;
+    } else {
+      masterLbl.textContent = `草稿转为正式发布（已选 ${selectedDraftCount}/${unlockedDrafts.length} 篇${lockedDrafts.length ? ` · ${lockedDrafts.length} 篇锁定不发` : ''}）`;
+    }
   }
 
   const confirmBtn = document.getElementById('confirmPublishBtn');
@@ -4607,6 +4670,13 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'set-pub-filter') {
       state.publishReview.filter = btn.dataset.pfilt;
       renderPublishReviewModal();
+    } else if (action === 'toggle-chg-draft-pub') {
+      const slug = btn.dataset.slug;
+      const item = (state.publishReview.changes || []).find((c) => c.kind === 'post' && c.slug === slug);
+      if (item && !item.publishExclude) {
+        state.publishReview.draftPublishMap[slug] = !resolveDraftPublishDecision(item);
+        renderPublishReviewModal();
+      }
     } else if (action === 'toggle-chg-item') {
       const k = btn.dataset.ckey;
       state.publishReview.expandedKeys[k] = !state.publishReview.expandedKeys[k];
@@ -4648,14 +4718,13 @@ document.addEventListener('click', async (e) => {
       renderPublishReviewModal();
       try {
         await flushAllPendingSaves();
-        const flipDrafts = document.getElementById('pubFlipDraftsChk')?.checked !== false;
-        const draftSlugs = state.publishReview.changes
-          .filter((c) => c.kind === 'post' && c.status !== 'deleted' && c.isDraft && c.slug)
+        const selectedDraftSlugs = (state.publishReview.changes || [])
+          .filter((c) => isUnlockedDraftChange(c) && resolveDraftPublishDecision(c))
           .map((c) => c.slug);
         const res = await apiFetch('/api/pipeline/publish', {
           json: {
-            slugs: draftSlugs,
-            flipDrafts,
+            slugs: selectedDraftSlugs,
+            flipDrafts: selectedDraftSlugs.length > 0,
           },
         });
         state.publishReview.open = false;
@@ -4848,6 +4917,7 @@ document.addEventListener('click', async (e) => {
             tags: [],
             category: defaultCat,
             draft: true,
+            publishExclude: false,
             pinned: false,
             encrypted: false,
             password: '',
@@ -5055,6 +5125,10 @@ document.addEventListener('click', async (e) => {
       renderPostEditor(true);
     } else if (action === 'toggle-draft') {
       if (!state.currentPost || state.activeLocale !== 'zh') return;
+      if (state.currentPost.frontmatter.publishExclude) {
+        showToast('已开启「锁定不发」，请先在属性区取消锁定再切换发布态');
+        return;
+      }
       state.currentPost.frontmatter.draft = !state.currentPost.frontmatter.draft;
       schedulePostSave();
       renderPostEditor(false);
@@ -5641,6 +5715,19 @@ document.addEventListener('input', (e) => {
       state.currentPost.frontmatter.permalink = clean;
     }
     schedulePostSave(prevSlug);
+  } else if (el.id === 'pubFlipDraftsChk') {
+    const unlocked = (state.publishReview.changes || []).filter(isUnlockedDraftChange);
+    for (const c of unlocked) {
+      state.publishReview.draftPublishMap[c.slug] = el.checked;
+    }
+    renderPublishReviewModal();
+  } else if (el.id === 'publishExcludeCheck' && state.currentPost) {
+    state.currentPost.frontmatter.publishExclude = el.checked;
+    if (el.checked) {
+      state.currentPost.frontmatter.draft = true;
+    }
+    schedulePostSave();
+    renderPostEditor(false);
   } else if (el.id === 'pinnedCheck' && state.currentPost) {
     state.currentPost.frontmatter.pinned = el.checked;
     schedulePostSave();
