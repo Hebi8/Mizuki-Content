@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "posts": {
+    "my-2026": {
+      "en": {
+        "sourceHash": "358078e4bb3dd744b398399b02779c65c5df9220f337e97c2b37ca3d0637594c",
+        "updatedAt": "2026-12-22T17:44:26.167Z"
+      },
+      "ja": {
+        "sourceHash": "358078e4bb3dd744b398399b02779c65c5df9220f337e97c2b37ca3d0637594c",
+        "updatedAt": "2026-12-22T17:44:26.173Z"
+      }
+    }
+  },
+  "spec": {}
+}
