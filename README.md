@@ -16,7 +16,7 @@ Mizuki-Content/
 └── .github/            # 多语言缓存状态与手动兜底触发器
 ```
 
-## 快速启动 (从零在新机器如 Mac Mini 上初始化)
+## 快速启动 (从零在新机器上初始化)
 
 ```bash
 # 1. 克隆内容仓库
@@ -31,7 +31,7 @@ npm --prefix studio run setup
 npm --prefix studio start
 ```
 
-若希望在局域网或 Tailscale 内网随处打开面板写作，可在 `studio/.env` 中设置：
+若需要从其他设备访问本地面板，可通过 SSH 端口转发访问（例如 `ssh -L 4322:127.0.0.1:4322 user@host`），或在受控内网环境中设置 `STUDIO_TOKEN` 后再在 `studio/.env` 中配置监听地址：
 
 ```ini
 STUDIO_HOST=0.0.0.0

@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect docs-only change
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          COMMIT_MSG="$(git log -1 --pretty=%B)"
+          if echo "$COMMIT_MSG" | grep -qE '\[(ci|test|verify)\]'; then
+            echo "run_tests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "run_tests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "$BASE_SHA" HEAD)"
+          if [ -z "$CHANGED" ]; then
+            echo "run_tests=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NON_DOCS="$(echo "$CHANGED" | grep -vE '^(docs/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$)' || true)"
+          if [ -z "$NON_DOCS" ]; then
+            echo "run_tests=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_tests=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run privacy, test-health, and attribution checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check-privacy
+          make check-test-health
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            make check-attribution BASE="${{ github.event.pull_request.base.sha }}" TIP=HEAD
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            make check-attribution BASE="${{ github.event.before }}" TIP=HEAD
+          fi
+
+      - name: Setup Node.js 22
+        if: steps.filter.outputs.run_tests == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Install and test Studio (deterministic, zero retries)
+        if: steps.filter.outputs.run_tests == 'true'
+        run: |
+          npm --prefix studio ci
+          npm --prefix studio test
