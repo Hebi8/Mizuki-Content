@@ -285,7 +285,6 @@ getWysSurface()?.addEventListener('mousedown', (e) => {
       placeCaretAtWysUnit(firstUnit, false);
     } else {
       const p = createEditableParagraph();
-      if (children[0].dataset.sepBefore === '') delete children[0].dataset.sepBefore;
       getWysSurface().insertBefore(p, children[0]);
       placeCaretAtWysUnit(p, false);
       state.wysMutated = true;
@@ -438,7 +437,6 @@ getWysSurface()?.addEventListener('keydown', (e) => {
       delete unit.dataset.wysTail;
       if (/^H[1-6]$/.test(unit.tagName) && isCaretAtStartOfUnit(range, unit) && !isWysUnitEmpty(unit)) {
         const aboveP = createEditableParagraph();
-        if (unit.dataset.sepBefore === '') delete unit.dataset.sepBefore;
         getWysSurface().insertBefore(aboveP, unit);
         placeCaretAtWysUnit(unit, false);
         state.wysMutated = true;

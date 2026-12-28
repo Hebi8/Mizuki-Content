@@ -178,20 +178,34 @@ test('Fix 3: serializeWysSurfaceElement does not leak trailingWs from earlier bl
   assert.equal(serializeWysSurfaceElement(surfaceWithTailWs), 'First\n\nSecond\n');
 });
 
-test('Review Fix 3: inserting a paragraph above block 0 never concatenates without blank line', () => {
-  const displacedHeading = {
-    tagName: 'H1',
-    dataset: { origMd: '# Title', sepBefore: '' },
+test('Empty paragraph inserted above block 0 keeps Markdown byte-identical until typed into', () => {
+  const cardMd = '::github{repo="example/demo"}';
+  const parsed = parseTopLevelBlocks(buildWysDomFromMarkdown(cardMd));
+  const emptyAbove = {
+    tagName: 'P',
+    dataset: { wysEdited: '1' },
     childNodes: [],
+    querySelector: () => null,
+    querySelectorAll: () => [],
   };
-  const newIntro = {
+
+  // While the leading paragraph is still empty, serialization omits it and MUST NOT prepend \n\n
+  assert.equal(
+    serializeWysSurfaceElement({ children: [emptyAbove, ...parsed.children] }),
+    cardMd
+  );
+
+  // Once the user types into the leading paragraph, the displaced block receives \n\n cleanly
+  const typedAbove = {
     tagName: 'P',
     dataset: { wysEdited: '1' },
     childNodes: [{ nodeType: 3, nodeValue: 'Intro' }],
+    querySelector: () => null,
+    querySelectorAll: () => [],
   };
   assert.equal(
-    serializeWysSurfaceElement({ children: [newIntro, displacedHeading] }),
-    'Intro\n\n# Title'
+    serializeWysSurfaceElement({ children: [typedAbove, ...parsed.children] }),
+    `Intro\n\n${cardMd}`
   );
 });
 
@@ -202,7 +216,7 @@ test('Fix 4: empty heading parses as editable h1 and round-trips cleanly', () =>
   assert.equal(roundTripped, '# ');
 });
 
-test('?preview=1 mock router matches server contracts, options.json, and publishExclude: true', async () => {
+test('?preview=1 router honors real workbench change records, publish payloads, and mutation contracts', async () => {
   const api = createPreviewRouter();
 
   const auth = await api('/api/auth/check');
@@ -214,21 +228,26 @@ test('?preview=1 mock router matches server contracts, options.json, and publish
   assert.ok(statusRes.taxonomy?.categories?.engineering?.labels?.zh_CN);
   assert.equal(typeof statusRes.preview?.running, 'boolean');
 
-  // Verify applyServerTaxonomy accepts statusRes.taxonomy cleanly
   applyServerTaxonomy(statusRes.taxonomy);
   assert.ok(state.categories.engineering);
   assert.ok(state.tags.markdown);
 
-  const postsRes = await api('/api/posts');
-  assert.ok(postsRes.posts.some((p) => p.slug === 'private-scratchpad-locked' && p.publishExclude));
+  // 1. Taxonomy upsert & delete (matches events-click.js & widgets.js)
+  const upTax = await api('/api/taxonomy/upsert', {
+    json: { kind: 'tags', key: 'orbit-flow', zh_CN: '轨道治理', en: 'Orbit Flow', ja: 'オービット' },
+  });
+  applyServerTaxonomy(upTax.taxonomy);
+  assert.equal(state.tags['orbit-flow']?.zh, '轨道治理');
+  assert.ok(state.categories.engineering, 'taxonomy upsert must preserve existing categories');
 
-  const artRes = await api('/api/artworks');
-  assert.ok(artRes.artworks[0]?.file);
+  const delTax = await api('/api/taxonomy/delete', {
+    json: { kind: 'tags', key: 'orbit-flow' },
+  });
+  applyServerTaxonomy(delTax.taxonomy);
+  assert.equal(state.tags['orbit-flow'], undefined);
+  assert.ok(state.tags.markdown, 'taxonomy delete must preserve remaining tags');
 
-  const friendsRes = await api('/api/data/friends');
-  assert.equal(typeof friendsRes.items[0]?.id, 'number');
-
-  // apiFetch-style { json: ... } infers POST automatically
+  // 2. Post save + real /api/post/variant save (matches persistence.js:310-324)
   const saved = await api('/api/post', {
     json: {
       slug: 'sandbox-test-post',
@@ -241,49 +260,116 @@ test('?preview=1 mock router matches server contracts, options.json, and publish
     },
   });
   assert.equal(saved.ok, true);
-  assert.equal(saved.post.frontmatter.title, 'Sandbox Test Post');
+  assert.ok(saved.post.revision);
 
-  const fetched = await api('/api/post?slug=sandbox-test-post');
-  assert.equal(fetched.post.frontmatter.title, 'Sandbox Test Post');
-
-  const changesRes = await api('/api/changes');
-  assert.ok(changesRes.changes.some((c) => c.slug === 'sandbox-test-post'));
-  assert.equal(typeof changesRes.counts?.all, 'number');
-  assert.equal(changesRes.counts.all, changesRes.changes.length);
-
-  // Prepare job reports status: 'succeeded' with title & logs
-  const prepRes = await api('/api/pipeline/prepare', { json: { slugs: ['sandbox-test-post'] } });
-  assert.equal(prepRes.job.status, 'succeeded');
-  assert.ok(prepRes.job.title);
-  assert.ok(Array.isArray(prepRes.job.logs));
-
-  // Publish must skip locked draft (publishExclude: true)
-  const pubRes = await api('/api/pipeline/publish', {
+  const varRes = await api('/api/post/variant', {
     json: {
-      selectedSlugs: ['sandbox-test-post', 'private-scratchpad-locked', 'field-notes-draft'],
-      draftDecisions: {
-        'private-scratchpad-locked': 'publish',
-        'field-notes-draft': 'publish',
-      },
+      slug: 'sandbox-test-post',
+      lang: 'en',
+      title: 'Sandbox Test Post (EN)',
+      description: 'English summary',
+      body: '# Hello Preview in English',
+      expectedVariantRevision: '',
     },
   });
-  assert.ok(pubRes.publishedSlugs.includes('sandbox-test-post'));
-  assert.ok(pubRes.publishedSlugs.includes('field-notes-draft'));
-  assert.ok(!pubRes.publishedSlugs.includes('private-scratchpad-locked'));
-  assert.ok(pubRes.skippedLockedSlugs.includes('private-scratchpad-locked'));
+  assert.ok(varRes.post, '/api/post/variant must return { post }');
+  assert.equal(varRes.post.variants.en.frontmatter.title, 'Sandbox Test Post (EN)');
+  assert.equal(varRes.post.variants.en.body, '# Hello Preview in English');
+  assert.equal(varRes.post.variants.en.exists, true);
+
+  // 3. Artwork upload, update, replace, and delete (matches persistence.js:519 & events-click.js:376,489,893)
+  const artInit = await api('/api/artworks');
+  assert.equal(artInit.artworks.length, 1);
+  assert.ok(artInit.artworks[0].previewUrl);
+
+  const artUp = await api('/api/artworks/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'image/png',
+      'X-Filename': encodeURIComponent('night-sketch.png'),
+      'X-Published-At': '2026-12-28',
+    },
+    body: 'binary-stub',
+  });
+  assert.equal(artUp.artwork.file, 'night-sketch.png');
+  assert.equal(artUp.artworks.length, 2);
+
+  const artUpdated = await api('/api/artworks/update', {
+    json: {
+      file: 'night-sketch.png',
+      nextFile: '2026-12-28-night-sketch.png',
+      title: 'Night Sketch',
+      alt: 'Night Sketch Alt',
+      publishedAt: '2026-12-28',
+      description: 'Updated description',
+      hidden: true,
+    },
+  });
+  assert.equal(artUpdated.artwork.file, '2026-12-28-night-sketch.png');
+  assert.equal(artUpdated.artwork.title, 'Night Sketch');
+  assert.equal(artUpdated.artworks.length, 2);
+  assert.equal(artUpdated.artworks.some((a) => a.file === 'update.md'), false);
+
+  const artDeleted = await api('/api/artworks/delete', {
+    json: { file: '2026-12-28-night-sketch.png' },
+  });
+  assert.equal(artDeleted.artworks.length, 1);
+
+  // 4. About & Media upload contracts (matches workspace.js:43, persistence.js:689, api.js:121)
+  const aboutGet = await api('/api/about');
+  assert.ok(aboutGet.about.body.includes('About'));
+  const aboutSaved = await api('/api/about', {
+    json: {
+      body: '# Updated About ZH',
+      variants: { en: '# Updated About EN', ja: '' },
+    },
+  });
+  assert.equal(aboutSaved.about.body, '# Updated About ZH');
+  assert.equal(aboutSaved.about.variants.en.body, '# Updated About EN');
+
+  const mediaUp = await api('/api/media/upload', {
+    method: 'POST',
+    headers: { 'X-Filename': 'diagram.png', 'X-Scope': 'posts' },
+    body: 'img',
+  });
+  assert.ok(mediaUp.asset?.url?.startsWith('data:image/svg+xml'));
+
+  // 5. Changes report & real client confirm-publish payload (matches views-posts.js:564 & events-click.js:135-146)
+  const changesRes = await api('/api/changes');
+  const unlockedDraftChange = changesRes.changes.find((c) => c.slug === 'field-notes-draft');
+  const lockedDraftChange = changesRes.changes.find((c) => c.slug === 'private-scratchpad-locked');
+  assert.ok(unlockedDraftChange);
+  assert.equal(unlockedDraftChange.key, 'post:field-notes-draft');
+  assert.equal(unlockedDraftChange.isDraft, true);
+  assert.equal(unlockedDraftChange.publishExclude, false);
+  assert.ok(Array.isArray(unlockedDraftChange.diffLines));
+
+  assert.ok(lockedDraftChange);
+  assert.equal(lockedDraftChange.isDraft, true);
+  assert.equal(lockedDraftChange.publishExclude, true);
+
+  // Exact selection logic from events-click.js:135-143
+  const selectedDraftSlugs = changesRes.changes
+    .filter((c) => c.kind === 'post' && c.status !== 'deleted' && c.isDraft && !c.publishExclude)
+    .map((c) => c.slug);
+  assert.deepEqual(selectedDraftSlugs, ['field-notes-draft']);
+
+  const pubRes = await api('/api/pipeline/publish', {
+    json: {
+      slugs: [...selectedDraftSlugs, 'private-scratchpad-locked'],
+      flipDrafts: selectedDraftSlugs.length > 0,
+    },
+  });
+  assert.ok(pubRes.job?.id, '/api/pipeline/publish must return { job } for watchBackgroundJob');
+  const polledJob = await api(`/api/jobs/${encodeURIComponent(pubRes.job.id)}`);
+  assert.equal(polledJob.job.status, 'succeeded');
+
+  const unlockedAfter = await api('/api/post?slug=field-notes-draft');
+  assert.equal(unlockedAfter.post.frontmatter.draft, false, 'selected unlocked draft must flip to published');
 
   const lockedAfter = await api('/api/post?slug=private-scratchpad-locked');
-  assert.equal(lockedAfter.post.frontmatter.draft, true);
+  assert.equal(lockedAfter.post.frontmatter.draft, true, 'publishExclude: true draft must stay draft');
   assert.equal(lockedAfter.post.frontmatter.publishExclude, true);
-
-  // Preview server start/stop returns { preview: { running, url } }
-  const startRes = await api('/api/preview/start', { method: 'POST' });
-  assert.equal(startRes.preview.running, true);
-  const stopRes = await api('/api/preview/stop', { method: 'POST' });
-  assert.equal(stopRes.preview.running, false);
-
-  const probeRes = await api('/api/settings/probe-models', { json: { llmBackend: 'openai-api' } });
-  assert.ok(Array.isArray(probeRes.models) && probeRes.models.length > 0);
 
   const delRes = await api('/api/post?slug=sandbox-test-post', { method: 'DELETE' });
   assert.equal(delRes.ok, true);

@@ -581,16 +581,17 @@ export function serializeWysSurfaceElement(surface) {
   const seps = [];
   let trailingWs = '';
 
-  Array.from(surface.children).forEach((child, idx) => {
+  Array.from(surface.children).forEach((child) => {
     if (child.dataset.wysTail === '1' && child.dataset.wysEdited !== '1') {
       return;
     }
+    const isFirstEmitted = blocks.length === 0;
     const sep =
       child.dataset.sepBefore !== undefined &&
-      !(idx === 0 && child.dataset.wysEdited === '1') &&
-      !(idx > 0 && child.dataset.sepBefore === '')
+      !(isFirstEmitted && child.dataset.wysEdited === '1') &&
+      !(!isFirstEmitted && child.dataset.sepBefore === '')
         ? child.dataset.sepBefore
-        : idx === 0
+        : isFirstEmitted
           ? ''
           : '\n\n';
     // Reset trailingWs on each non-tail block so earlier blocks never leak trailing whitespace

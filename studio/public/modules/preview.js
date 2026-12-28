@@ -1,7 +1,7 @@
 /**
  * Offline sanitized ?preview=1 in-memory backend router.
  * Zero network calls, zero disk/.env writes, zero personal data.
- * Contracts match studio/server.mjs & studio/public/modules/workspace.js.
+ * Wire contracts match studio/server.mjs & studio/public/modules/*.js.
  */
 
 export function isPreviewMode() {
@@ -17,6 +17,21 @@ function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
+function getHeader(headers, name, fallback = '') {
+  if (!headers || typeof headers !== 'object') return fallback;
+  const low = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === low && v !== undefined && v !== null) {
+      try {
+        return decodeURIComponent(String(v));
+      } catch {
+        return String(v);
+      }
+    }
+  }
+  return fallback;
+}
+
 function makeThumbSvg(label, bg = '#27272a', fg = '#e4e4e7') {
   const safe = String(label || 'Preview')
     .replace(/&/g, '&amp;')
@@ -30,10 +45,22 @@ function makeThumbSvg(label, bg = '#27272a', fg = '#e4e4e7') {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+function buildPreviewPaths(slug, permalink = '') {
+  const cleanPerm = String(permalink || '').replace(/^\/+|\/+$/g, '');
+  return {
+    cn: cleanPerm ? `/${cleanPerm}/` : `/posts/${slug}/`,
+    en: `/en/posts/${slug}/`,
+    jp: `/jp/posts/${slug}/`,
+  };
+}
+
 function createInitialPreviewStore() {
   const samplePosts = [
     {
       slug: 'architecture-notes',
+      relativePath: 'architecture-notes.md',
+      revision: 'rev-arch-1',
+      previewPaths: buildPreviewPaths('architecture-notes'),
       frontmatter: {
         title: 'Zero-Bundler Workbench Architecture',
         description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
@@ -66,7 +93,12 @@ function createInitialPreviewStore() {
       ].join('\n'),
       variants: {
         en: {
+          lang: 'en',
           locale: 'en',
+          exists: true,
+          status: 'synced',
+          relativePath: 'en/architecture-notes.md',
+          revision: 'rev-arch-en-1',
           frontmatter: {
             title: 'Zero-Bundler Workbench Architecture',
             description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
@@ -84,11 +116,32 @@ function createInitialPreviewStore() {
           sourceHash: 'hash-arch-zh-1',
           updatedAt: '2026-12-20T09:00:00Z',
         },
+        ja: {
+          lang: 'ja',
+          locale: 'ja',
+          exists: false,
+          status: 'missing',
+          relativePath: 'ja/architecture-notes.md',
+          revision: 'missing',
+          frontmatter: {
+            title: '',
+            description: '',
+            tags: ['architecture', 'markdown', 'frontend'],
+            category: 'engineering',
+          },
+          body: '',
+          stale: false,
+          sourceHash: '',
+          updatedAt: '',
+        },
       },
       sourceHash: 'hash-arch-zh-1',
     },
     {
       slug: 'embed-directives-guide',
+      relativePath: 'embed-directives-guide.md',
+      revision: 'rev-embed-1',
+      previewPaths: buildPreviewPaths('embed-directives-guide'),
       frontmatter: {
         title: 'Embed Directives & Rich Blocks',
         description: 'Previewing X, Telegram, GitHub cards, and admonitions inside the editor canvas.',
@@ -120,6 +173,9 @@ function createInitialPreviewStore() {
     },
     {
       slug: 'field-notes-draft',
+      relativePath: 'field-notes-draft.md',
+      revision: 'rev-draft-1',
+      previewPaths: buildPreviewPaths('field-notes-draft'),
       frontmatter: {
         title: 'Field Notes on Caret Navigation',
         description: 'An unpublished working draft ready for review and publishing.',
@@ -144,6 +200,9 @@ function createInitialPreviewStore() {
     },
     {
       slug: 'private-scratchpad-locked',
+      relativePath: 'private-scratchpad-locked.md',
+      revision: 'rev-locked-1',
+      previewPaths: buildPreviewPaths('private-scratchpad-locked'),
       frontmatter: {
         title: 'Locked Scratchpad (Do Not Publish)',
         description: 'Excluded from publishing by publishExclude: true.',
@@ -236,23 +295,30 @@ function createInitialPreviewStore() {
     ],
     artworks: [
       {
-        file: 'grid-study-01.md',
-        slug: 'grid-study-01',
+        file: '2026-12-01-grid-study.jpg',
         title: 'Grid Study 01',
-        date: '2026-12-01',
+        alt: 'Grid Study 01',
+        publishedAt: '2026-12-01',
         description: 'Minimal monochrome layout exploration.',
-        image: makeThumbSvg('Grid Study 01', '#18181b', '#a1a1aa'),
-        tags: ['layout', 'study'],
-        draft: false,
-        body: 'Minimal monochrome layout exploration.',
+        hidden: false,
+        previewUrl: makeThumbSvg('Grid Study 01', '#18181b', '#a1a1aa'),
       },
     ],
     about: {
-      content: '# About\n\nThis is a sanitized preview workspace demonstrating **Mizuki Studio** with zero backend dependencies.',
+      body: '# About\n\nThis is a sanitized preview workspace demonstrating **Mizuki Studio** with zero backend dependencies.',
+      revision: 'rev-about-zh-1',
       variants: {
         en: {
-          content: '# About\n\nThis is a sanitized preview workspace demonstrating **Mizuki Studio**.',
-          stale: false,
+          lang: 'en',
+          exists: true,
+          body: '# About\n\nThis is a sanitized preview workspace demonstrating **Mizuki Studio**.',
+          revision: 'rev-about-en-1',
+        },
+        ja: {
+          lang: 'ja',
+          exists: false,
+          body: '',
+          revision: 'missing',
         },
       },
     },
@@ -276,12 +342,15 @@ function createInitialPreviewStore() {
     settings: {
       defaultLocale: 'zh_CN',
       enabledLocales: ['zh_CN', 'en'],
+      transLangs: ['en', 'ja'],
       llmBackend: 'openai-api',
       llmModel: 'gpt-4o-mini',
       llmApiBase: 'https://api.openai.com/v1',
       providerHasKeys: {},
       previewPort: 4321,
       studioToken: '',
+      r2Enabled: false,
+      r2Bucket: 'preview-r2-bucket',
     },
     preview: {
       running: false,
@@ -292,35 +361,42 @@ function createInitialPreviewStore() {
     dirtyMeta: false,
     jobs: new Map(),
     jobSeq: 1,
+    revSeq: 2,
     publishedCount: 0,
   };
 }
 
 function summarizePost(p) {
   const fm = p.frontmatter || {};
+  const translationStatus = {};
+  for (const [loc, v] of Object.entries(p.variants || {})) {
+    if (!v || v.exists === false) {
+      translationStatus[loc] = 'missing';
+    } else if (v.stale || v.status === 'stale') {
+      translationStatus[loc] = 'stale';
+    } else {
+      translationStatus[loc] = 'synced';
+    }
+  }
   return {
     slug: p.slug,
+    relativePath: p.relativePath || `${p.slug}.md`,
     title: fm.title || p.slug,
     description: fm.description || '',
+    permalink: fm.permalink || '',
     published: fm.published || '2026-12-01',
     updated: fm.updated || '',
     category: fm.category || '',
     tags: Array.isArray(fm.tags) ? [...fm.tags] : [],
     draft: Boolean(fm.draft),
     publishExclude: Boolean(fm.publishExclude),
+    pinned: Boolean(fm.pinned),
+    encrypted: Boolean(fm.encrypted),
     image: fm.image || '',
     wordCount: String(p.body || '').trim().split(/\s+/).filter(Boolean).length,
     sourceHash: p.sourceHash || 'preview-hash',
-    locales: {
-      zh_CN: true,
-      ...Object.fromEntries(Object.keys(p.variants || {}).map((loc) => [loc, true])),
-    },
-    localeStatuses: Object.fromEntries(
-      Object.entries(p.variants || {}).map(([loc, v]) => [
-        loc,
-        { exists: true, stale: Boolean(v?.stale), updatedAt: v?.updatedAt || '' },
-      ])
-    ),
+    translationStatus,
+    previewPaths: p.previewPaths || buildPreviewPaths(p.slug, fm.permalink),
   };
 }
 
@@ -328,64 +404,87 @@ function computeChangesPayload(store) {
   const changes = [];
   let added = 0;
   let modified = 0;
-  let deleted = 0;
+  const deleted = 0;
+
   for (const p of store.posts.values()) {
     const fm = p.frontmatter || {};
     const base = store.baselineSnapshots.get(p.slug);
+    const isDraft = Boolean(fm.draft);
+    const publishExclude = Boolean(fm.publishExclude);
     const isModified =
       !base ||
       base.title !== fm.title ||
       base.body !== p.body ||
-      base.draft !== Boolean(fm.draft) ||
-      base.publishExclude !== Boolean(fm.publishExclude);
-    if (isModified) {
-      const status = base ? 'modified' : 'added';
+      base.draft !== isDraft ||
+      base.publishExclude !== publishExclude;
+
+    if (isModified || isDraft) {
+      const status = !base ? 'added' : 'modified';
       if (status === 'added') added += 1;
       else modified += 1;
+      const relPath = `posts/${p.relativePath || `${p.slug}.md`}`;
+      const diffLines = !base
+        ? [{ type: 'add', text: `+ ${fm.title || p.slug}` }]
+        : isModified
+          ? [
+              { type: 'del', text: `- ${base.title}` },
+              { type: 'add', text: `+ ${fm.title || p.slug}` },
+            ]
+          : [
+              {
+                type: 'ctx',
+                text: publishExclude
+                  ? '草稿已锁定不发 (publishExclude: true)'
+                  : '待发布草稿',
+              },
+            ];
       changes.push({
+        key: `post:${p.slug}`,
         id: `post:${p.slug}`,
         kind: 'post',
+        kindLabel: '文章',
         slug: p.slug,
         title: fm.title || p.slug,
         status,
-        file: `posts/${p.slug}/index.md`,
-        draft: Boolean(fm.draft),
-        wasDraftInHead: Boolean(base?.draft),
-        publishExclude: Boolean(fm.publishExclude),
-        diff: base
-          ? `--- a/posts/${p.slug}/index.md\n+++ b/posts/${p.slug}/index.md\n@@ -1 +1 @@\n- ${base.title}\n+ ${fm.title}`
-          : `+++ b/posts/${p.slug}/index.md\n+ ${fm.title}`,
-      });
-    } else if (fm.draft) {
-      modified += 1;
-      changes.push({
-        id: `post:${p.slug}`,
-        kind: 'post',
-        slug: p.slug,
-        title: fm.title || p.slug,
-        status: 'modified',
-        file: `posts/${p.slug}/index.md`,
-        draft: true,
-        wasDraftInHead: true,
-        publishExclude: Boolean(fm.publishExclude),
-        diff: fm.publishExclude ? '# Excluded from publishing (publishExclude: true)' : '# Ready to publish',
+        path: relPath,
+        file: relPath,
+        thumb: fm.image || '',
+        isDraft,
+        draft: isDraft,
+        wasDraftInHead: base ? Boolean(base.draft) : isDraft,
+        publishExclude,
+        summary: publishExclude ? '锁定不发' : isDraft ? '草稿' : status === 'added' ? '新增文章' : '正文或属性更新',
+        diffLines,
+        previewMarkdown: p.body || '',
+        jump: { section: 'posts', id: p.slug, locale: 'zh' },
       });
     }
   }
+
   if (store.dirtyMeta) {
     modified += 1;
     changes.push({
-      id: 'meta:collections',
-      kind: 'data',
+      key: 'data:collections',
+      id: 'data:collections',
+      kind: 'projects',
+      kindLabel: '集合与配置',
       slug: 'collections',
-      title: 'Collections & Settings',
+      title: 'Collections & Taxonomy',
       status: 'modified',
-      file: 'data/collections.json',
+      path: 'data/',
+      file: 'data/',
+      thumb: '',
+      isDraft: false,
       draft: false,
+      wasDraftInHead: false,
       publishExclude: false,
-      diff: '@@ in-memory preview update @@',
+      summary: '离线预览内存修改',
+      diffLines: [{ type: 'add', text: '+ [preview] Updated collection or taxonomy state' }],
+      previewMarkdown: '',
+      jump: { section: 'create', sub: 'projects' },
     });
   }
+
   return {
     changes,
     counts: { all: changes.length, added, modified, deleted },
@@ -407,6 +506,37 @@ function parseRequestBody(options = {}) {
     return options.body;
   }
   return {};
+}
+
+function normalizeTaxPayloadEntry(existing, body, cleanKey) {
+  const aliases = Array.isArray(body.aliases)
+    ? body.aliases.map((s) => String(s).trim()).filter(Boolean)
+    : typeof body.aliases === 'string'
+      ? body.aliases.split(/[,，]+/).map((s) => s.trim()).filter(Boolean)
+      : existing?.aliases || [];
+  const incomingLabels = body.labels || body.value?.labels || body.item?.labels || {};
+  const zh = String(body.zh_CN ?? incomingLabels.zh_CN ?? existing?.labels?.zh_CN ?? cleanKey).trim() || cleanKey;
+  const en = String(body.en ?? incomingLabels.en ?? existing?.labels?.en ?? cleanKey).trim() || cleanKey;
+  const ja = String(body.ja ?? incomingLabels.ja ?? existing?.labels?.ja ?? zh).trim() || zh;
+  return {
+    labels: { zh_CN: zh, en, ja },
+    aliases,
+  };
+}
+
+function createPreviewJob(store, type, title, logs = [], result = {}) {
+  const jobId = `preview-job-${store.jobSeq++}`;
+  const job = {
+    id: jobId,
+    type,
+    title,
+    status: 'succeeded',
+    progress: 100,
+    logs,
+    result,
+  };
+  store.jobs.set(jobId, job);
+  return job;
 }
 
 export function createPreviewRouter(initialStore = null) {
@@ -435,6 +565,7 @@ export function createPreviewRouter(initialStore = null) {
         pendingChangeCount: counts.all,
         taxonomy: clone(store.taxonomy),
         preview: clone(store.preview),
+        jobs: Array.from(store.jobs.values()).slice(-15),
         lastPublishedCount: store.publishedCount,
       };
     }
@@ -464,6 +595,9 @@ export function createPreviewRouter(initialStore = null) {
       const prevSlug = String(body.prevSlug || '').trim();
       const existing = store.posts.get(prevSlug || targetSlug) || {
         slug: targetSlug,
+        relativePath: `${targetSlug}.md`,
+        revision: `rev-${store.revSeq++}`,
+        previewPaths: buildPreviewPaths(targetSlug),
         frontmatter: {
           title: targetSlug,
           description: '',
@@ -480,29 +614,81 @@ export function createPreviewRouter(initialStore = null) {
         sourceHash: 'preview-hash-new',
       };
       const incomingFm = body.frontmatter || {};
+      const nextFm = {
+        ...existing.frontmatter,
+        ...clone(incomingFm),
+        title: incomingFm.title ?? body.title ?? existing.frontmatter.title,
+        description: incomingFm.description ?? body.description ?? existing.frontmatter.description,
+        category: incomingFm.category ?? body.category ?? existing.frontmatter.category,
+        tags: incomingFm.tags ?? body.tags ?? existing.frontmatter.tags,
+        draft: incomingFm.draft ?? body.draft ?? existing.frontmatter.draft,
+        publishExclude: incomingFm.publishExclude ?? body.publishExclude ?? existing.frontmatter.publishExclude,
+        image: incomingFm.image ?? body.image ?? existing.frontmatter.image,
+      };
       const updated = {
         ...existing,
         slug: targetSlug,
-        frontmatter: {
-          ...existing.frontmatter,
-          ...clone(incomingFm),
-          title: incomingFm.title ?? body.title ?? existing.frontmatter.title,
-          description: incomingFm.description ?? body.description ?? existing.frontmatter.description,
-          category: incomingFm.category ?? body.category ?? existing.frontmatter.category,
-          tags: incomingFm.tags ?? body.tags ?? existing.frontmatter.tags,
-          draft: incomingFm.draft ?? body.draft ?? existing.frontmatter.draft,
-          publishExclude: incomingFm.publishExclude ?? body.publishExclude ?? existing.frontmatter.publishExclude,
-          image: incomingFm.image ?? body.image ?? existing.frontmatter.image,
-        },
+        relativePath: `${targetSlug}.md`,
+        revision: `rev-${store.revSeq++}`,
+        previewPaths: buildPreviewPaths(targetSlug, nextFm.permalink),
+        frontmatter: nextFm,
         body: body.body !== undefined ? String(body.body) : existing.body,
-        variants: body.variants !== undefined ? clone(body.variants) : existing.variants,
-        sourceHash: `preview-hash-${Date.now()}`,
+        variants: body.variants !== undefined ? clone(body.variants) : clone(existing.variants || {}),
+        sourceHash: `preview-hash-${store.revSeq}`,
       };
       if (prevSlug && prevSlug !== targetSlug) {
         store.posts.delete(prevSlug);
       }
       store.posts.set(targetSlug, updated);
       return { ok: true, post: clone(updated), summary: summarizePost(updated) };
+    }
+
+    if (pathname === '/api/post/variant' && method === 'POST') {
+      const slug = String(body.slug || '').trim();
+      const rawLang = String(body.lang || '').trim().toLowerCase().replace(/_/g, '-');
+      const lang = rawLang === 'jp' || rawLang === 'ja-jp' ? 'ja' : rawLang === 'zh-tw' || rawLang === 'tw' ? 'zh-tw' : rawLang || 'en';
+      const post = store.posts.get(slug);
+      if (!post) {
+        const err = new Error(`Post not found: ${slug}`);
+        err.statusCode = 404;
+        throw err;
+      }
+      if (!post.variants) post.variants = {};
+      const prevVar = post.variants[lang] || {};
+      post.variants[lang] = {
+        ...clone(prevVar),
+        lang,
+        locale: lang,
+        exists: true,
+        status: 'synced',
+        stale: false,
+        relativePath: `${lang}/${slug}.md`,
+        revision: `rev-${slug}-${lang}-${store.revSeq++}`,
+        frontmatter: {
+          ...(prevVar.frontmatter ? clone(prevVar.frontmatter) : {}),
+          title: body.title !== undefined ? String(body.title) : prevVar.frontmatter?.title || post.frontmatter.title,
+          description:
+            body.description !== undefined
+              ? String(body.description)
+              : prevVar.frontmatter?.description || post.frontmatter.description,
+          category: post.frontmatter.category,
+          tags: Array.isArray(post.frontmatter.tags) ? [...post.frontmatter.tags] : [],
+        },
+        body: body.body !== undefined ? String(body.body) : prevVar.body || '',
+        sourceHash: post.sourceHash || '',
+        updatedAt: '2026-12-28T10:00:00Z',
+      };
+      return { ok: true, post: clone(post) };
+    }
+
+    if (pathname === '/api/post/generate-seo' && method === 'POST') {
+      const rawText = String(body.body || body.title || '')
+        .replace(/[#>*`[\]()!_-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const maxChars = Number(body.maxChars) || 120;
+      const description = (rawText || 'Offline preview summary.').slice(0, maxChars);
+      return { ok: true, description };
     }
 
     if (pathname === '/api/post' && method === 'DELETE') {
@@ -513,92 +699,225 @@ export function createPreviewRouter(initialStore = null) {
     }
 
     if (pathname === '/api/data/projects') {
-      if (method === 'GET') return { ok: true, items: clone(store.projects) };
+      if (method === 'GET') return { ok: true, kind: 'projects', items: clone(store.projects) };
       if (method === 'POST') {
         store.projects = Array.isArray(body.items) ? clone(body.items) : store.projects;
         store.dirtyMeta = true;
-        return { ok: true, items: clone(store.projects) };
+        return { ok: true, kind: 'projects', items: clone(store.projects) };
       }
     }
 
     if (pathname === '/api/data/diary') {
-      if (method === 'GET') return { ok: true, items: clone(store.diary) };
+      if (method === 'GET') return { ok: true, kind: 'diary', items: clone(store.diary) };
       if (method === 'POST') {
         store.diary = Array.isArray(body.items) ? clone(body.items) : store.diary;
         store.dirtyMeta = true;
-        return { ok: true, items: clone(store.diary) };
+        return { ok: true, kind: 'diary', items: clone(store.diary) };
       }
     }
 
+    if (pathname === '/api/diary/quick' && method === 'POST') {
+      const content = String(body.content || '').trim();
+      if (!content) {
+        const err = new Error('Diary 内容不能为空');
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextId = Math.max(0, ...store.diary.map((d) => Number(d.id) || 0)) + 1;
+      const entry = {
+        id: nextId,
+        date: body.date || `2026-12-28T10:00:${String(store.revSeq++ % 60).padStart(2, '0')}Z`,
+        content,
+        images: Array.isArray(body.images) ? clone(body.images) : [],
+      };
+      store.diary.unshift(entry);
+      store.dirtyMeta = true;
+      return { ok: true, items: clone(store.diary), job: null };
+    }
+
+    if (pathname === '/api/diary/delete' && method === 'POST') {
+      const targetDate = String(body.date || '').trim();
+      const targetContent = String(body.content || '').trim();
+      let removed = false;
+      store.diary = store.diary.filter((item) => {
+        if (removed) return true;
+        const dateMatch = targetDate ? String(item.date || '') === targetDate : true;
+        const contentMatch = targetContent ? String(item.content || '').trim() === targetContent : true;
+        if (dateMatch && contentMatch) {
+          removed = true;
+          return false;
+        }
+        return true;
+      });
+      store.dirtyMeta = true;
+      return { ok: true, items: clone(store.diary) };
+    }
+
     if (pathname === '/api/data/friends') {
-      if (method === 'GET') return { ok: true, items: clone(store.friends) };
+      if (method === 'GET') return { ok: true, kind: 'friends', items: clone(store.friends) };
       if (method === 'POST') {
         store.friends = Array.isArray(body.items) ? clone(body.items) : store.friends;
         store.dirtyMeta = true;
-        return { ok: true, items: clone(store.friends) };
+        return { ok: true, kind: 'friends', items: clone(store.friends) };
       }
     }
 
     if (pathname === '/api/artworks' && method === 'GET') {
       return { ok: true, artworks: clone(store.artworks) };
     }
-    if (pathname === '/api/artworks' && method === 'POST') {
-      const art = clone(body.artwork || body);
-      const file = String(art.file || `${art.slug || `artwork-${Date.now()}`}.md`);
-      art.file = file;
-      const idx = store.artworks.findIndex((a) => a.file === file);
-      if (idx >= 0) store.artworks[idx] = art;
-      else store.artworks.unshift(art);
+
+    if (pathname === '/api/artworks/upload' && method === 'POST') {
+      const rawName = getHeader(options.headers, 'x-filename', body.filename || 'sample-artwork.jpg');
+      const cleanName = String(rawName).replace(/[^a-zA-Z0-9._-]+/g, '-');
+      const publishedAt = getHeader(options.headers, 'x-published-at', body.publishedAt || '2026-12-28');
+      const title =
+        getHeader(options.headers, 'x-artwork-title', body.title || '') ||
+        cleanName.replace(/\.[^.]+$/, '');
+      const file = store.artworks.some((a) => a.file === cleanName)
+        ? `${publishedAt}-${store.revSeq++}-${cleanName}`
+        : cleanName;
+      const art = {
+        file,
+        title,
+        alt: title,
+        publishedAt,
+        description: '',
+        hidden: false,
+        previewUrl: makeThumbSvg(title, '#18181b', '#e4e4e7'),
+      };
+      store.artworks.unshift(art);
       store.dirtyMeta = true;
-      return { ok: true, artwork: clone(art) };
+      return { ok: true, artwork: clone(art), artworks: clone(store.artworks) };
     }
-    if (pathname.startsWith('/api/artworks/')) {
-      const key = decodeURIComponent(pathname.slice('/api/artworks/'.length));
-      if (method === 'GET') {
-        const found = store.artworks.find((a) => a.file === key || a.slug === key);
-        if (!found) {
-          const err = new Error(`Artwork not found: ${key}`);
-          err.statusCode = 404;
-          throw err;
-        }
-        return { ok: true, artwork: clone(found) };
+
+    if (pathname === '/api/artworks/replace' && method === 'POST') {
+      const targetFile = getHeader(options.headers, 'x-target-file', body.targetFile || '');
+      const rawName = getHeader(options.headers, 'x-filename', body.filename || targetFile || 'replaced.jpg');
+      const idx = store.artworks.findIndex((a) => a.file === targetFile);
+      if (idx < 0) {
+        const err = new Error(`Artwork not found: ${targetFile}`);
+        err.statusCode = 404;
+        throw err;
       }
-      if (method === 'POST') {
-        const art = { ...clone(body.artwork || body), file: key.endsWith('.md') ? key : `${key}.md` };
-        const idx = store.artworks.findIndex((a) => a.file === art.file || a.slug === key);
-        if (idx >= 0) store.artworks[idx] = art;
-        else store.artworks.unshift(art);
-        store.dirtyMeta = true;
-        return { ok: true, artwork: clone(art) };
+      const extMatch = String(rawName).match(/\.[a-zA-Z0-9]+$/);
+      const nextExt = extMatch ? extMatch[0].toLowerCase() : '.jpg';
+      const nextFile = targetFile.replace(/\.[a-zA-Z0-9]+$/, '') + nextExt;
+      const updated = {
+        ...store.artworks[idx],
+        file: nextFile,
+        previewUrl: makeThumbSvg(store.artworks[idx].title || nextFile, '#1e293b', '#f8fafc'),
+      };
+      store.artworks[idx] = updated;
+      store.dirtyMeta = true;
+      return { ok: true, artwork: clone(updated), artworks: clone(store.artworks) };
+    }
+
+    if (pathname === '/api/artworks/update' && method === 'POST') {
+      const origFile = String(body.file || '').trim();
+      const idx = store.artworks.findIndex((a) => a.file === origFile);
+      if (idx < 0) {
+        const err = new Error(`Artwork not found: ${origFile}`);
+        err.statusCode = 404;
+        throw err;
       }
-      if (method === 'DELETE') {
-        store.artworks = store.artworks.filter((a) => a.file !== key && a.slug !== key);
-        store.dirtyMeta = true;
-        return { ok: true, deleted: key };
+      const cur = store.artworks[idx];
+      const requestedNext = String(body.nextFile || '').trim();
+      const finalFile = requestedNext || origFile;
+      if (finalFile !== origFile && store.artworks.some((a, i) => i !== idx && a.file === finalFile)) {
+        const err = new Error(`Artwork filename already exists: ${finalFile}`);
+        err.statusCode = 409;
+        throw err;
       }
+      const updated = {
+        ...cur,
+        file: finalFile,
+        title: body.title !== undefined ? String(body.title) : cur.title,
+        alt: body.alt !== undefined ? String(body.alt) : cur.alt,
+        publishedAt: body.publishedAt !== undefined ? String(body.publishedAt) : cur.publishedAt,
+        description: body.description !== undefined ? String(body.description) : cur.description,
+        hidden: body.hidden !== undefined ? Boolean(body.hidden) : Boolean(cur.hidden),
+      };
+      store.artworks[idx] = updated;
+      store.dirtyMeta = true;
+      return { ok: true, artwork: clone(updated), artworks: clone(store.artworks) };
+    }
+
+    if (pathname === '/api/artworks/delete' && method === 'POST') {
+      const targetFile = String(body.file || '').trim();
+      store.artworks = store.artworks.filter((a) => a.file !== targetFile);
+      store.dirtyMeta = true;
+      return { ok: true, deleted: targetFile, artworks: clone(store.artworks) };
     }
 
     if (pathname === '/api/about') {
       if (method === 'GET') return { ok: true, about: clone(store.about) };
       if (method === 'POST') {
-        store.about = { ...store.about, ...clone(body) };
+        const nextBody = body.body !== undefined ? String(body.body) : store.about.body;
+        const nextVariants = clone(store.about.variants || {});
+        if (body.variants && typeof body.variants === 'object') {
+          for (const loc of ['en', 'ja']) {
+            if (body.variants[loc] !== undefined) {
+              const vText =
+                typeof body.variants[loc] === 'string'
+                  ? body.variants[loc]
+                  : String(body.variants[loc]?.body ?? '');
+              nextVariants[loc] = {
+                lang: loc,
+                exists: Boolean(vText.trim()),
+                body: vText,
+                revision: vText.trim() ? `rev-about-${loc}-${store.revSeq++}` : 'missing',
+              };
+            }
+          }
+        }
+        store.about = {
+          body: nextBody,
+          revision: `rev-about-zh-${store.revSeq++}`,
+          variants: nextVariants,
+        };
         store.dirtyMeta = true;
         return { ok: true, about: clone(store.about) };
       }
     }
 
-    if (pathname === '/api/taxonomy') {
+    if (pathname === '/api/taxonomy' || pathname === '/api/taxonomy/upsert') {
       if (method === 'GET') return { ok: true, taxonomy: clone(store.taxonomy) };
       if (method === 'POST') {
         if (body.taxonomy && typeof body.taxonomy === 'object') {
           store.taxonomy = clone(body.taxonomy);
-        } else if (body.kind && body.key) {
+        } else {
           const bucket = body.kind === 'categories' ? 'categories' : 'tags';
-          store.taxonomy[bucket][body.key] = clone(body.value || body.item || { labels: { zh_CN: body.key, en: body.key }, aliases: [] });
+          const prevKey = String(body.prevKey || '').trim();
+          const key = String(body.key || '').trim();
+          if (!key) {
+            const err = new Error('Taxonomy key cannot be empty');
+            err.statusCode = 400;
+            throw err;
+          }
+          const existing = store.taxonomy[bucket][prevKey || key];
+          if (prevKey && prevKey !== key) {
+            delete store.taxonomy[bucket][prevKey];
+            for (const p of store.posts.values()) {
+              if (bucket === 'categories' && p.frontmatter.category === prevKey) {
+                p.frontmatter.category = key;
+              } else if (bucket === 'tags' && Array.isArray(p.frontmatter.tags)) {
+                p.frontmatter.tags = p.frontmatter.tags.map((t) => (t === prevKey ? key : t));
+              }
+            }
+          }
+          store.taxonomy[bucket][key] = normalizeTaxPayloadEntry(existing, body, key);
         }
         store.dirtyMeta = true;
         return { ok: true, taxonomy: clone(store.taxonomy) };
       }
+    }
+
+    if (pathname === '/api/taxonomy/delete' && method === 'POST') {
+      const bucket = body.kind === 'categories' ? 'categories' : 'tags';
+      const key = String(body.key || '').trim();
+      delete store.taxonomy[bucket][key];
+      store.dirtyMeta = true;
+      return { ok: true, taxonomy: clone(store.taxonomy) };
     }
 
     if (pathname === '/api/settings') {
@@ -618,6 +937,19 @@ export function createPreviewRouter(initialStore = null) {
         message: '离线预览模式：使用模拟模型列表',
       };
     }
+    if (pathname === '/api/settings/test-s3' && method === 'POST') {
+      return {
+        ok: true,
+        previewMode: true,
+        bucket: body.r2Bucket || store.settings.r2Bucket || 'preview-r2-bucket',
+      };
+    }
+    if (pathname === '/api/settings/sync-repo' && method === 'POST') {
+      const job = createPreviewJob(store, 'sync-mizuki-repo', '同步主站仓库 (离线预览模拟)', [
+        '[preview] Simulated repository sync completed.',
+      ]);
+      return { ok: true, job, previewMode: true };
+    }
     if (pathname.startsWith('/api/settings/')) {
       return { ok: true, previewMode: true, message: 'Offline preview mode: simulated settings action succeeded.' };
     }
@@ -627,22 +959,38 @@ export function createPreviewRouter(initialStore = null) {
     }
 
     if (pathname === '/api/pipeline/prepare' && method === 'POST') {
-      const jobId = `preview-job-${store.jobSeq++}`;
-      const job = {
-        id: jobId,
-        title: 'AI 预处理与翻译 (预览模拟)',
-        status: 'succeeded',
-        progress: 100,
-        logs: ['[preview] Prepared in memory.'],
-      };
-      store.jobs.set(jobId, job);
+      const job = createPreviewJob(store, 'prepare', 'AI 预处理与翻译 (预览模拟)', [
+        '[preview] Prepared in memory.',
+      ]);
+      return { ok: true, job, previewMode: true };
+    }
+
+    if (pathname === '/api/pipeline/translate-data' && method === 'POST') {
+      const targets = Array.isArray(body.targets) ? body.targets.join(', ') : 'collections';
+      const job = createPreviewJob(store, 'translate-data', `翻译集合 (${targets})`, [
+        `[preview] Translated ${targets} in memory.`,
+      ]);
       return { ok: true, job, previewMode: true };
     }
 
     if (pathname === '/api/pipeline/publish' && method === 'POST') {
+      // Support real workbench payload { slugs, slug, flipDrafts } as well as legacy { selectedSlugs, draftDecisions }
+      const hasRealClientPayload =
+        Array.isArray(body.slugs) || typeof body.slug === 'string' || typeof body.flipDrafts === 'boolean';
+      const flipSlugSet = new Set(
+        [
+          ...(Array.isArray(body.slugs) ? body.slugs : []),
+          ...(body.slug ? [String(body.slug)] : []),
+        ]
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+      );
+      const flipDrafts = Boolean(body.flipDrafts);
       const draftDecisions = body.draftDecisions || body.publishDecisions || {};
       const selectedSlugs = Array.isArray(body.selectedSlugs) ? body.selectedSlugs : null;
+
       const publishedSlugs = [];
+      const flippedSlugs = [];
       const skippedLockedSlugs = [];
 
       for (const p of store.posts.values()) {
@@ -651,10 +999,29 @@ export function createPreviewRouter(initialStore = null) {
           skippedLockedSlugs.push(p.slug);
           continue;
         }
-        if (selectedSlugs && !selectedSlugs.includes(p.slug)) continue;
-        if (fm.draft && draftDecisions[p.slug] === 'keep-draft') continue;
-        if (fm.draft && draftDecisions[p.slug] === 'publish') {
-          fm.draft = false;
+        if (hasRealClientPayload) {
+          if (fm.draft) {
+            if (flipDrafts && flipSlugSet.has(p.slug)) {
+              fm.draft = false;
+              flippedSlugs.push(p.slug);
+            } else {
+              // Unselected drafts stay draft: true and remain visible as drafts
+              store.baselineSnapshots.set(p.slug, {
+                title: fm.title,
+                body: p.body,
+                draft: true,
+                publishExclude: false,
+              });
+              continue;
+            }
+          }
+        } else {
+          if (selectedSlugs && !selectedSlugs.includes(p.slug)) continue;
+          if (fm.draft && draftDecisions[p.slug] === 'keep-draft') continue;
+          if (fm.draft && draftDecisions[p.slug] === 'publish') {
+            fm.draft = false;
+            flippedSlugs.push(p.slug);
+          }
         }
         store.baselineSnapshots.set(p.slug, {
           title: fm.title,
@@ -664,13 +1031,31 @@ export function createPreviewRouter(initialStore = null) {
         });
         publishedSlugs.push(p.slug);
       }
+
       store.dirtyMeta = false;
       store.publishedCount += publishedSlugs.length;
+      const job = createPreviewJob(
+        store,
+        'publish',
+        '构建并发布整站 (离线预览模拟)',
+        [
+          `[preview] Published ${publishedSlugs.length} post(s); flipped ${flippedSlugs.length} draft(s); skipped ${skippedLockedSlugs.length} locked draft(s).`,
+        ],
+        {
+          publishedSlugs,
+          flippedSlugs,
+          skippedExcludedSlugs: skippedLockedSlugs,
+        }
+      );
+
       return {
         ok: true,
         previewMode: true,
+        job,
         publishedSlugs,
+        flippedSlugs,
         skippedLockedSlugs,
+        skippedExcludedSlugs: skippedLockedSlugs,
         message: `Preview publish simulated (${publishedSlugs.length} published, ${skippedLockedSlugs.length} locked skipped).`,
       };
     }
@@ -694,13 +1079,26 @@ export function createPreviewRouter(initialStore = null) {
     }
 
     if (pathname === '/api/media/upload' && method === 'POST') {
-      const name = String(body.fileName || body.name || 'sample-image.svg');
+      const rawName = getHeader(options.headers, 'x-filename', body.fileName || body.name || 'sample-image.svg');
+      const scope = getHeader(options.headers, 'x-scope', body.scope || 'posts');
+      const svgUrl = makeThumbSvg(`${scope}: ${rawName}`, '#0f172a', '#cbd5e1');
       return {
         ok: true,
         previewMode: true,
-        url: makeThumbSvg(name, '#0f172a', '#cbd5e1'),
-        fileName: name,
+        url: svgUrl,
+        fileName: rawName,
+        asset: {
+          url: svgUrl,
+          publicUrl: svgUrl,
+          localUrl: svgUrl,
+          fileName: rawName,
+          scope,
+        },
       };
+    }
+
+    if (pathname === '/api/jobs' && method === 'GET') {
+      return { ok: true, jobs: Array.from(store.jobs.values()).slice(-20) };
     }
 
     if (pathname.startsWith('/api/jobs/')) {
