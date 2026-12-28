@@ -29,9 +29,7 @@ LEGACY_CEILINGS: dict[str, int] = {
 FRAGMENT_NAME_RE = re.compile(r"\b(?:Round|Stage)\s*[0-9]+\b", re.IGNORECASE)
 TEST_DEF_RE = re.compile(r"\btest\s*\(\s*(['\"`])(.*?)\1", re.DOTALL)
 READ_CALL_RE = re.compile(r"\b(?:readFileSync|readFile)\s*\(([^)]*)\)", re.DOTALL)
-CEMENT_TARGET_RE = re.compile(
-    r"(?:(?:studio[/\\])?(?:lib|public)[/\\]|(?:^|[,'"`\s(/\\])(?:lib|public|modules|server\.mjs)(?:[,'"`\s)/\\]|$)|\b(?:PUBLIC_DIR|MODULES_DIR|LIB_DIR)\b)"
-)
+CEMENT_TARGET_RE = re.compile(r"(?:studio[/\\])?(?:lib|public|modules)[/\\]|\bserver\.mjs\b|\b(?:PUBLIC_DIR|MODULES_DIR|LIB_DIR)\b")
 
 
 def strip_js_comments(text: str) -> str:
