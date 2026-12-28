@@ -23,7 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          COMMIT_MSG="$(git log -1 --pretty=%B)"
+          HEAD_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          COMMIT_MSG="$(git log -1 --pretty=%B "$HEAD_SHA" 2>/dev/null || git log -1 --pretty=%B)"
           if echo "$COMMIT_MSG" | grep -qE '\[(ci|test|verify)\]'; then
             echo "run_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -56,7 +57,7 @@ jobs:
           make check-privacy
           make check-test-health
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            make check-attribution BASE="${{ github.event.pull_request.base.sha }}" TIP=HEAD
+            make check-attribution BASE="${{ github.event.pull_request.base.sha }}" TIP="${{ github.event.pull_request.head.sha || 'HEAD' }}"
           elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
             make check-attribution BASE="${{ github.event.before }}" TIP=HEAD
           fi

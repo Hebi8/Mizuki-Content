@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Mechanical test-suite & source-file health gate (non-increasing ratchet ceilings):
 # 1. Production source files under studio/ (<= 1,200 LOC) must not exceed the default ceiling
-#    or explicit LEGACY_CEILINGS while Track 2 splits studio/public/app.js & styles.css.
+#    or explicit non-increasing LEGACY_CEILINGS.
 # 2. Test files under studio/tests/ (<= 1,500 LOC) must stay cohesive and behavioral.
 # 3. Test filenames and test case names must not use Round*/Stage* fragment naming.
 # 4. Tests under studio/tests/ must not readFileSync/readFile scan studio/lib/ or studio/public/.
@@ -21,16 +21,17 @@ from pathlib import Path
 MAX_PROD_FILE_LINES = 1200
 MAX_TEST_FILE_LINES = 1500
 
-# Temporary ratchet ceilings for legacy frontend files pending Track 2 modular split.
+# Non-increasing legacy ceiling for the shared studio stylesheet (all JS/MJS files strictly <= 1,200 LOC).
 LEGACY_CEILINGS: dict[str, int] = {
-    "studio/public/app.js": 6200,
     "studio/public/styles.css": 1300,
 }
 
 FRAGMENT_NAME_RE = re.compile(r"\b(?:Round|Stage)\s*[0-9]+\b", re.IGNORECASE)
 TEST_DEF_RE = re.compile(r"\btest\s*\(\s*(['\"`])(.*?)\1", re.DOTALL)
 READ_CALL_RE = re.compile(r"\b(?:readFileSync|readFile)\s*\(([^)]*)\)", re.DOTALL)
-CEMENT_TARGET_RE = re.compile(r"(?:studio[/\\])?(?:lib|public)[/\\]")
+CEMENT_TARGET_RE = re.compile(
+    r"(?:(?:studio[/\\])?(?:lib|public)[/\\]|(?:^|[,'"`\s(/\\])(?:lib|public|modules|server\.mjs)(?:[,'"`\s)/\\]|$)|\b(?:PUBLIC_DIR|MODULES_DIR|LIB_DIR)\b)"
+)
 
 
 def strip_js_comments(text: str) -> str:
