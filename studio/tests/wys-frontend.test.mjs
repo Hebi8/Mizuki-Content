@@ -307,6 +307,7 @@ test('apiFetch routes ?preview=1 in memory and never touches real localStorage t
     throw new Error('Network fetch MUST NOT be called in ?preview=1 mode');
   };
   globalThis.document = {
+    documentElement: { setAttribute: () => {} },
     getElementById: () => null,
     querySelectorAll: () => [],
   };
