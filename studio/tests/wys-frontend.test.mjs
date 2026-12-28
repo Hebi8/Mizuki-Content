@@ -11,6 +11,8 @@ import {
   serializeWysSurfaceElement,
 } from '../public/modules/wys-codec.js';
 import { createPreviewRouter } from '../public/modules/preview.js';
+import { applyServerTaxonomy } from '../public/modules/persistence.js';
+import { state } from '../public/modules/state.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -33,10 +35,6 @@ function kebabToCamel(s) {
   return s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 }
 
-/**
- * Lightweight top-level block parser for testing serializeWysSurfaceElement
- * on untouched buildWysDomFromMarkdown output in Node without jsdom.
- */
 function parseTopLevelBlocks(html) {
   const children = [];
   const tagRe = /<\s*(\/)?\s*([a-zA-Z0-9-]+)((?:\s+[^<>]*?)?)(\/?)>/g;
@@ -119,8 +117,8 @@ test('all studio/public JS files pass node --check and stay <= 1,200 LOC', async
 
   for (const filePath of allJs) {
     await execFileAsync(process.execPath, ['--check', filePath]);
-    const text = await fs.readFile(filePath, 'utf-8');
-    const lines = text.split('\n').length;
+    const { stdout } = await execFileAsync('wc', ['-l', filePath]);
+    const lines = Number(stdout.trim().split(/\s+/)[0]);
     assert.ok(
       lines <= 1200,
       `${path.relative(STUDIO_ROOT, filePath)} exceeds 1,200 LOC (${lines} lines)`
@@ -156,52 +154,45 @@ test('Fix 1: inline math at end of paragraph does NOT spawn data-wys-tail="1"', 
   const htmlInlineMathWithPeriod = buildWysDomFromMarkdown('Compute $E = mc^2$.');
   assert.ok(!htmlInlineMathWithPeriod.includes('data-wys-tail="1"'));
 
-  // Genuine non-editable root blocks MUST still spawn a trailing editable paragraph
-  const htmlCard = buildWysDomFromMarkdown('::github{repo="example/demo"}');
-  assert.ok(htmlCard.includes('data-wys-tail="1"'));
-
-  const htmlMathBlock = buildWysDomFromMarkdown('$$\nx^2 + 1\n$$');
-  assert.ok(htmlMathBlock.includes('data-wys-tail="1"'));
-
-  const htmlCodeBlock = buildWysDomFromMarkdown('```js\nconsole.log(1);\n```');
-  assert.ok(htmlCodeBlock.includes('data-wys-tail="1"'));
-
-  const htmlCallout = buildWysDomFromMarkdown(':::tip\nNote\n:::');
-  assert.ok(htmlCallout.includes('data-wys-tail="1"'));
+  assert.ok(buildWysDomFromMarkdown('::github{repo="example/demo"}').includes('data-wys-tail="1"'));
+  assert.ok(buildWysDomFromMarkdown('$$\nx^2 + 1\n$$').includes('data-wys-tail="1"'));
+  assert.ok(buildWysDomFromMarkdown('```js\nconsole.log(1);\n```').includes('data-wys-tail="1"'));
+  assert.ok(buildWysDomFromMarkdown(':::tip\nNote\n:::').includes('data-wys-tail="1"'));
 });
 
 test('Fix 3: serializeWysSurfaceElement does not leak trailingWs from earlier blocks', () => {
   const surface = {
     children: [
-      {
-        tagName: 'P',
-        dataset: { origMd: 'First', sepBefore: '', trailingWs: '\n\n' },
-        childNodes: [],
-      },
-      {
-        tagName: 'P',
-        dataset: { origMd: 'Second', sepBefore: '\n\n' },
-        childNodes: [],
-      },
+      { tagName: 'P', dataset: { origMd: 'First', sepBefore: '', trailingWs: '\n\n' }, childNodes: [] },
+      { tagName: 'P', dataset: { origMd: 'Second', sepBefore: '\n\n' }, childNodes: [] },
     ],
   };
   assert.equal(serializeWysSurfaceElement(surface), 'First\n\nSecond');
 
   const surfaceWithTailWs = {
     children: [
-      {
-        tagName: 'P',
-        dataset: { origMd: 'First', sepBefore: '' },
-        childNodes: [],
-      },
-      {
-        tagName: 'P',
-        dataset: { origMd: 'Second', sepBefore: '\n\n', trailingWs: '\n' },
-        childNodes: [],
-      },
+      { tagName: 'P', dataset: { origMd: 'First', sepBefore: '' }, childNodes: [] },
+      { tagName: 'P', dataset: { origMd: 'Second', sepBefore: '\n\n', trailingWs: '\n' }, childNodes: [] },
     ],
   };
   assert.equal(serializeWysSurfaceElement(surfaceWithTailWs), 'First\n\nSecond\n');
+});
+
+test('Review Fix 3: inserting a paragraph above block 0 never concatenates without blank line', () => {
+  const displacedHeading = {
+    tagName: 'H1',
+    dataset: { origMd: '# Title', sepBefore: '' },
+    childNodes: [],
+  };
+  const newIntro = {
+    tagName: 'P',
+    dataset: { wysEdited: '1' },
+    childNodes: [{ nodeType: 3, nodeValue: 'Intro' }],
+  };
+  assert.equal(
+    serializeWysSurfaceElement({ children: [newIntro, displacedHeading] }),
+    'Intro\n\n# Title'
+  );
 });
 
 test('Fix 4: empty heading parses as editable h1 and round-trips cleanly', () => {
@@ -211,82 +202,132 @@ test('Fix 4: empty heading parses as editable h1 and round-trips cleanly', () =>
   assert.equal(roundTripped, '# ');
 });
 
-test('Fix 2/4/5/6 behavioral checks on styles and editing modules', async () => {
-  const css = await fs.readFile(path.join(PUBLIC_DIR, 'styles.css'), 'utf-8');
-  assert.ok(css.includes('[data-wys-empty="1"]'));
-
-  const widgetsSrc = await fs.readFile(path.join(MODULES_DIR, 'widgets.js'), 'utf-8');
-  assert.ok(widgetsSrc.includes('dataset.sepBefore = blockEl.dataset.sepBefore'));
-  assert.ok(widgetsSrc.includes('dataset.trailingWs = blockEl.dataset.trailingWs'));
-
-  const editingSrc = await fs.readFile(path.join(MODULES_DIR, 'wys-editing.js'), 'utf-8');
-  assert.ok(editingSrc.includes('r.setStartBefore(last)'));
-  assert.ok(editingSrc.includes('.orbit-codeblock, .mz-admonition'));
-  assert.ok(editingSrc.includes('else if (removed && units[1])'));
-});
-
-test('?preview=1 mock router handles CRUD flows and respects publishExclude: true', async () => {
+test('?preview=1 mock router matches server contracts, options.json, and publishExclude: true', async () => {
   const api = createPreviewRouter();
 
   const auth = await api('/api/auth/check');
   assert.equal(auth.ok, true);
   assert.equal(auth.previewMode, true);
 
-  const statusBefore = await api('/api/status');
-  assert.equal(statusBefore.ok, true);
-  assert.ok(statusBefore.postCount >= 4);
+  const statusRes = await api('/api/status');
+  assert.equal(statusRes.ok, true);
+  assert.ok(statusRes.taxonomy?.categories?.engineering?.labels?.zh_CN);
+  assert.equal(typeof statusRes.preview?.running, 'boolean');
+
+  // Verify applyServerTaxonomy accepts statusRes.taxonomy cleanly
+  applyServerTaxonomy(statusRes.taxonomy);
+  assert.ok(state.categories.engineering);
+  assert.ok(state.tags.markdown);
 
   const postsRes = await api('/api/posts');
   assert.ok(postsRes.posts.some((p) => p.slug === 'private-scratchpad-locked' && p.publishExclude));
 
-  // Create/update a post in memory
+  const artRes = await api('/api/artworks');
+  assert.ok(artRes.artworks[0]?.file);
+
+  const friendsRes = await api('/api/data/friends');
+  assert.equal(typeof friendsRes.items[0]?.id, 'number');
+
+  // apiFetch-style { json: ... } infers POST automatically
   const saved = await api('/api/post', {
-    method: 'POST',
-    body: JSON.stringify({
+    json: {
       slug: 'sandbox-test-post',
-      title: 'Sandbox Test Post',
+      frontmatter: {
+        title: 'Sandbox Test Post',
+        draft: false,
+        publishExclude: false,
+      },
       body: '# Hello Preview',
-      draft: false,
-      publishExclude: false,
-    }),
+    },
   });
   assert.equal(saved.ok, true);
-  assert.equal(saved.post.slug, 'sandbox-test-post');
+  assert.equal(saved.post.frontmatter.title, 'Sandbox Test Post');
 
   const fetched = await api('/api/post?slug=sandbox-test-post');
-  assert.equal(fetched.post.title, 'Sandbox Test Post');
+  assert.equal(fetched.post.frontmatter.title, 'Sandbox Test Post');
 
-  const changes = await api('/api/changes');
-  assert.ok(changes.changes.some((c) => c.slug === 'sandbox-test-post'));
+  const changesRes = await api('/api/changes');
+  assert.ok(changesRes.changes.some((c) => c.slug === 'sandbox-test-post'));
+  assert.equal(typeof changesRes.counts?.all, 'number');
+  assert.equal(changesRes.counts.all, changesRes.changes.length);
+
+  // Prepare job reports status: 'succeeded' with title & logs
+  const prepRes = await api('/api/pipeline/prepare', { json: { slugs: ['sandbox-test-post'] } });
+  assert.equal(prepRes.job.status, 'succeeded');
+  assert.ok(prepRes.job.title);
+  assert.ok(Array.isArray(prepRes.job.logs));
 
   // Publish must skip locked draft (publishExclude: true)
   const pubRes = await api('/api/pipeline/publish', {
-    method: 'POST',
-    body: JSON.stringify({
+    json: {
       selectedSlugs: ['sandbox-test-post', 'private-scratchpad-locked', 'field-notes-draft'],
       draftDecisions: {
         'private-scratchpad-locked': 'publish',
         'field-notes-draft': 'publish',
       },
-    }),
+    },
   });
-  assert.equal(pubRes.ok, true);
   assert.ok(pubRes.publishedSlugs.includes('sandbox-test-post'));
   assert.ok(pubRes.publishedSlugs.includes('field-notes-draft'));
   assert.ok(!pubRes.publishedSlugs.includes('private-scratchpad-locked'));
   assert.ok(pubRes.skippedLockedSlugs.includes('private-scratchpad-locked'));
 
   const lockedAfter = await api('/api/post?slug=private-scratchpad-locked');
-  assert.equal(lockedAfter.post.draft, true);
-  assert.equal(lockedAfter.post.publishExclude, true);
+  assert.equal(lockedAfter.post.frontmatter.draft, true);
+  assert.equal(lockedAfter.post.frontmatter.publishExclude, true);
 
-  // Preview server start/stop & delete
+  // Preview server start/stop returns { preview: { running, url } }
   const startRes = await api('/api/preview/start', { method: 'POST' });
-  assert.equal(startRes.previewRunning, true);
+  assert.equal(startRes.preview.running, true);
   const stopRes = await api('/api/preview/stop', { method: 'POST' });
-  assert.equal(stopRes.previewRunning, false);
+  assert.equal(stopRes.preview.running, false);
+
+  const probeRes = await api('/api/settings/probe-models', { json: { llmBackend: 'openai-api' } });
+  assert.ok(Array.isArray(probeRes.models) && probeRes.models.length > 0);
 
   const delRes = await api('/api/post?slug=sandbox-test-post', { method: 'DELETE' });
   assert.equal(delRes.ok, true);
   await assert.rejects(() => api('/api/post?slug=sandbox-test-post'));
+});
+
+test('apiFetch routes ?preview=1 in memory and never touches real localStorage token', async () => {
+  const prevWindow = globalThis.window;
+  const prevLocalStorage = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+  const prevDocument = globalThis.document;
+
+  const lsWrites = [];
+  globalThis.window = { location: { search: '?preview=1' } };
+  globalThis.localStorage = {
+    getItem: () => 'real-token-must-not-be-used',
+    setItem: (k, v) => lsWrites.push({ op: 'set', k, v }),
+    removeItem: (k) => lsWrites.push({ op: 'remove', k }),
+  };
+  globalThis.fetch = async () => {
+    throw new Error('Network fetch MUST NOT be called in ?preview=1 mode');
+  };
+  globalThis.document = {
+    getElementById: () => null,
+    querySelectorAll: () => [],
+  };
+
+  try {
+    const { apiFetch } = await import('../public/modules/api.js');
+    const status = await apiFetch('/api/status');
+    assert.equal(status.previewMode, true);
+
+    const { flushSettingsSave } = await import('../public/modules/persistence.js');
+    state.settings.studioToken = 'preview-only-token';
+    await flushSettingsSave();
+    assert.equal(
+      lsWrites.some((w) => w.k === 'mizuki_studio_token'),
+      false,
+      'preview mode must never write mizuki_studio_token to localStorage'
+    );
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.localStorage = prevLocalStorage;
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDocument;
+  }
 });

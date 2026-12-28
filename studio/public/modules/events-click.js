@@ -1,7 +1,8 @@
+import { isPreviewMode } from './preview.js';
 import { addLog, apiFetch, promptLocalFile, resolveDisplayImageUrl, setSaveIndicator, showToast, trackUpload, uploadMediaFile, waitForPendingUploads } from './api.js';
 import { renderLatexToHtml } from './math.js';
 import { activeDocFields, applyServerTaxonomy, cancelPendingTaxonomyKey, cancelPostSaveTimer, flushAboutSave, flushAllPendingSaves, flushArtworkSave, flushDiariesSave, flushDiariesSaveUnlocked, flushFriendsSave, flushProjectsSave, flushSettingsSave, normalizeUiPostLocale, runSerializedDiaryMutation, scheduleArtworkSave, scheduleDiariesSave, scheduleFriendsSave, schedulePostSave, scheduleProjectsSave, scheduleSettingsSave, syncWysToState, updateSummaryFromCurrentPost } from './persistence.js';
-import { dirtyPostsSet, escapeHtml, makeClientId, saveTimers, state, todayIsoDate } from './state.js';
+import { dirtyPostsSet, escapeHtml, getWysSurface, makeClientId, saveTimers, state, todayIsoDate } from './state.js';
 import { renderCreateView, renderDiaryView, renderNewDiaryThumbs, renderPagesView, renderSettingsModal } from './views-collections.js';
 import { isUnlockedDraftChange, renderAll, renderLeftList, renderLogs, renderPostCoverSlot, renderPostEditor, renderPublishReviewModal, renderThemeAndShell, resolveDraftPublishDecision } from './views-posts.js';
 import { applyYmdTargetValue, closeCaretMenu, closeNodePopover, closeTagSuggest, closeYmdPicker, commitPickedTagSuggestion, ensureTaxonomyTermRegistered, insertRenderedDirectiveFromMenu, openNodePopover, openYmdPicker, renderCategoryPopoverList, renderYmdPopover } from './widgets.js';
@@ -35,7 +36,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
 
   const richNode = e.target.closest('[data-wys-node="rich-block"]');
   const wysNode = richNode || e.target.closest('[data-wys-node]');
-  if (wysNode && wysSurface?.contains(wysNode)) {
+  if (wysNode && getWysSurface()?.contains(wysNode)) {
     e.preventDefault();
     openNodePopover(wysNode);
     return;
@@ -52,7 +53,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
     if (action === 'submit-auth-token') {
       const tok = document.getElementById('authTokenInput')?.value.trim() || '';
       state.authToken = tok;
-      localStorage.setItem('mizuki_studio_token', tok);
+      if (!isPreviewMode() && typeof localStorage !== 'undefined') localStorage.setItem('mizuki_studio_token', tok);
       const chk = await apiFetch('/api/auth/check');
       if (chk.authenticated) {
         document.getElementById('authModal')?.classList.add('hidden');
@@ -666,7 +667,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
       card.dataset.attr = 'url';
       card.dataset.val = 'https://t.me/channel/1';
       card.innerHTML = buildCardInnerHtml('tg', card.dataset.val);
-      wysSurface.appendChild(card);
+      getWysSurface().appendChild(card);
       state.wysMutated = true;
       syncWysToState();
       openNodePopover(card);
@@ -678,7 +679,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
       mb.dataset.wysEdited = '1';
       mb.dataset.latex = '';
       mb.innerHTML = renderLatexToHtml('', true);
-      wysSurface.appendChild(mb);
+      getWysSurface().appendChild(mb);
       state.wysMutated = true;
       syncWysToState();
       openNodePopover(mb);
@@ -751,8 +752,8 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
           } else {
             el.remove();
           }
-          if (topBlock?.nextSibling) wysSurface.insertBefore(blk, topBlock.nextSibling);
-          else wysSurface.appendChild(blk);
+          if (topBlock?.nextSibling) getWysSurface().insertBefore(blk, topBlock.nextSibling);
+          else getWysSurface().appendChild(blk);
         }
         syncWysToState();
         openNodePopover(blk);
@@ -815,8 +816,8 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
         } else {
           el.remove();
         }
-        if (topBlock && topBlock.nextSibling) wysSurface.insertBefore(card, topBlock.nextSibling);
-        else wysSurface.appendChild(card);
+        if (topBlock && topBlock.nextSibling) getWysSurface().insertBefore(card, topBlock.nextSibling);
+        else getWysSurface().appendChild(card);
       }
       state.wysMutated = true;
       syncWysToState();
@@ -827,7 +828,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
       const originId = state.currentPost._clientId;
       promptLocalFile(async (file) => {
         const { url, fileName } = await uploadMediaFile(file, 'posts');
-        if (state.currentPost?._clientId !== originId || !wysSurface.contains(el)) return;
+        if (state.currentPost?._clientId !== originId || !getWysSurface().contains(el)) return;
         const alt = fileName.replace(/\.[^.]+$/, '');
         el.dataset.src = url;
         el.dataset.alt = alt;

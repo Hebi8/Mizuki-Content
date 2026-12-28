@@ -580,7 +580,7 @@ export function wireTagAutocompleteInput(inp, targetKind) {
   inp.addEventListener('focus', refresh);
   inp.addEventListener('input', refresh);
   inp.addEventListener('keydown', (e) => {
-    if (e.runtime.isComposing) return;
+    if (e.isComposing || runtime.isComposing) return;
     if (e.key === 'Backspace' && inp.value === '') {
       e.preventDefault();
       closeTagSuggest();

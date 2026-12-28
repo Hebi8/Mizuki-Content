@@ -18,7 +18,7 @@ export function insertUploadedImageNodeForOrigin(originClientId, originLocale, u
     schedulePostSave();
     return;
   }
-  const surface = document.getElementById('getWysSurface()');
+  const surface = document.getElementById('wysSurface');
   if (state.rawMdMode) {
     const ta = document.getElementById('rawMdTextarea');
     const pos = ta.selectionStart || ta.value.length;
@@ -62,7 +62,7 @@ if (typeof document !== 'undefined') document.getElementById('hiddenImagePicker'
 
 
 export const WYS_EDITABLE_UNIT_SEL =
-  '#getWysSurface() > p[contenteditable="true"], #getWysSurface() > h1[contenteditable="true"], #getWysSurface() > h2[contenteditable="true"], #getWysSurface() > h3[contenteditable="true"], #getWysSurface() > h4[contenteditable="true"], #getWysSurface() > h5[contenteditable="true"], #getWysSurface() > h6[contenteditable="true"], #getWysSurface() > blockquote[contenteditable="true"], #getWysSurface() > ul > li[contenteditable="true"], #getWysSurface() > ol > li[contenteditable="true"], #getWysSurface() .orbit-codeblock pre[contenteditable="true"], #getWysSurface() .mz-admonition-title[contenteditable="true"], #getWysSurface() .mz-admonition-body[contenteditable="true"]';
+  '#wysSurface > p[contenteditable="true"], #wysSurface > h1[contenteditable="true"], #wysSurface > h2[contenteditable="true"], #wysSurface > h3[contenteditable="true"], #wysSurface > h4[contenteditable="true"], #wysSurface > h5[contenteditable="true"], #wysSurface > h6[contenteditable="true"], #wysSurface > blockquote[contenteditable="true"], #wysSurface > ul > li[contenteditable="true"], #wysSurface > ol > li[contenteditable="true"], #wysSurface .orbit-codeblock pre[contenteditable="true"], #wysSurface .mz-admonition-title[contenteditable="true"], #wysSurface .mz-admonition-body[contenteditable="true"]';
 
 export function getWysEditableUnits() {
   if (!getWysSurface()) return [];
@@ -285,6 +285,7 @@ getWysSurface()?.addEventListener('mousedown', (e) => {
       placeCaretAtWysUnit(firstUnit, false);
     } else {
       const p = createEditableParagraph();
+      if (children[0].dataset.sepBefore === '') delete children[0].dataset.sepBefore;
       getWysSurface().insertBefore(p, children[0]);
       placeCaretAtWysUnit(p, false);
       state.wysMutated = true;
@@ -351,13 +352,13 @@ getWysSurface()?.addEventListener('mousedown', (e) => {
 });
 
 getWysSurface()?.addEventListener('keydown', (e) => {
-  if (state.caretMenu.open || e.runtime.isComposing) return;
+  if (state.caretMenu.open || e.isComposing || runtime.isComposing) return;
   const sel = window.getSelection();
   if (!sel || !sel.rangeCount) return;
   const range = sel.getRangeAt(0);
   const unit = getActiveWysEditableUnit(range.startContainer);
   if (!unit) return;
-  const topBlock = unit.closest('#getWysSurface() > *');
+  const topBlock = unit.closest('#wysSurface > *');
   const isCodePre = unit.tagName === 'PRE';
   const isCalloutPart = unit.classList.contains('mz-admonition-title') || unit.classList.contains('mz-admonition-body');
 
@@ -437,6 +438,7 @@ getWysSurface()?.addEventListener('keydown', (e) => {
       delete unit.dataset.wysTail;
       if (/^H[1-6]$/.test(unit.tagName) && isCaretAtStartOfUnit(range, unit) && !isWysUnitEmpty(unit)) {
         const aboveP = createEditableParagraph();
+        if (unit.dataset.sepBefore === '') delete unit.dataset.sepBefore;
         getWysSurface().insertBefore(aboveP, unit);
         placeCaretAtWysUnit(unit, false);
         state.wysMutated = true;
@@ -513,7 +515,7 @@ getWysSurface()?.addEventListener('keydown', (e) => {
       e.preventDefault();
 
       const prevTarget =
-        prevBlock.matches('#getWysSurface() > p, #getWysSurface() > h1, #getWysSurface() > h2, #getWysSurface() > h3, #getWysSurface() > h4, #getWysSurface() > h5, #getWysSurface() > h6, #getWysSurface() > blockquote')
+        prevBlock.matches('#wysSurface > p, #wysSurface > h1, #wysSurface > h2, #wysSurface > h3, #wysSurface > h4, #wysSurface > h5, #wysSurface > h6, #wysSurface > blockquote')
           ? prevBlock
           : prevBlock.tagName === 'UL' || prevBlock.tagName === 'OL'
             ? prevBlock.lastElementChild
@@ -665,7 +667,7 @@ if (typeof document !== 'undefined') document.addEventListener('compositionstart
 });
 if (typeof document !== 'undefined') document.addEventListener('compositionend', (e) => {
   runtime.isComposing = false;
-  if (document.activeElement?.closest('#getWysSurface()')) {
+  if (document.activeElement?.closest('#wysSurface')) {
     markTopWysBlockEdited(e.target);
     checkWysTypingShortcuts();
     syncWysToState();

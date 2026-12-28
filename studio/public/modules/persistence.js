@@ -1,3 +1,4 @@
+import { isPreviewMode } from './preview.js';
 import { addLog, apiFetch, setSaveIndicator, showToast, waitForPendingUploads } from './api.js';
 import { dirtyPostsSet, inFlightTaxonomySaves, makeClientId, pendingTaxonomyTimers, postSaveTimers, runtime, saveTimers, state } from './state.js';
 import { renderCreateView } from './views-collections.js';
@@ -786,8 +787,10 @@ export async function flushSettingsSave() {
   const res = await apiFetch('/api/settings', { json: snapshot });
   if (snapshot.studioToken !== undefined && snapshot.studioToken !== '••••••••') {
     state.authToken = String(snapshot.studioToken || '');
-    if (state.authToken) localStorage.setItem('mizuki_studio_token', state.authToken);
-    else localStorage.removeItem('mizuki_studio_token');
+    if (!isPreviewMode() && typeof localStorage !== 'undefined') {
+      if (state.authToken) localStorage.setItem('mizuki_studio_token', state.authToken);
+      else localStorage.removeItem('mizuki_studio_token');
+    }
   }
   if (res.preview) {
     state.previewStatus = res.preview;

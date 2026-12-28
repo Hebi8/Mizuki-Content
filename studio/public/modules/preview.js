@@ -1,6 +1,7 @@
 /**
  * Offline sanitized ?preview=1 in-memory backend router.
  * Zero network calls, zero disk/.env writes, zero personal data.
+ * Contracts match studio/server.mjs & studio/public/modules/workspace.js.
  */
 
 export function isPreviewMode() {
@@ -33,15 +34,17 @@ function createInitialPreviewStore() {
   const samplePosts = [
     {
       slug: 'architecture-notes',
-      title: 'Zero-Bundler Workbench Architecture',
-      description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
-      published: '2026-12-10',
-      updated: '2026-12-20',
-      category: 'engineering',
-      tags: ['architecture', 'markdown', 'frontend'],
-      draft: false,
-      publishExclude: false,
-      image: makeThumbSvg('Architecture Notes', '#1f2937', '#e5e7eb'),
+      frontmatter: {
+        title: 'Zero-Bundler Workbench Architecture',
+        description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
+        published: '2026-12-10',
+        updated: '2026-12-20',
+        category: 'engineering',
+        tags: ['architecture', 'markdown', 'frontend'],
+        draft: false,
+        publishExclude: false,
+        image: makeThumbSvg('Architecture Notes', '#1f2937', '#e5e7eb'),
+      },
       body: [
         '# Overview',
         '',
@@ -63,10 +66,13 @@ function createInitialPreviewStore() {
       ].join('\n'),
       variants: {
         en: {
-          title: 'Zero-Bundler Workbench Architecture',
-          description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
-          tags: ['architecture', 'markdown', 'frontend'],
-          category: 'engineering',
+          locale: 'en',
+          frontmatter: {
+            title: 'Zero-Bundler Workbench Architecture',
+            description: 'How native ES modules and lossless Markdown round-tripping keep authoring calm and deterministic.',
+            tags: ['architecture', 'markdown', 'frontend'],
+            category: 'engineering',
+          },
           body: [
             '# Overview',
             '',
@@ -83,15 +89,17 @@ function createInitialPreviewStore() {
     },
     {
       slug: 'embed-directives-guide',
-      title: 'Embed Directives & Rich Blocks',
-      description: 'Previewing X, Telegram, GitHub cards, and admonitions inside the editor canvas.',
-      published: '2026-12-15',
-      updated: '',
-      category: 'guide',
-      tags: ['directives', 'wysiwyg'],
-      draft: false,
-      publishExclude: false,
-      image: '',
+      frontmatter: {
+        title: 'Embed Directives & Rich Blocks',
+        description: 'Previewing X, Telegram, GitHub cards, and admonitions inside the editor canvas.',
+        published: '2026-12-15',
+        updated: '',
+        category: 'guide',
+        tags: ['directives', 'wysiwyg'],
+        draft: false,
+        publishExclude: false,
+        image: '',
+      },
       body: [
         '# Rich Embeds',
         '',
@@ -112,15 +120,17 @@ function createInitialPreviewStore() {
     },
     {
       slug: 'field-notes-draft',
-      title: 'Field Notes on Caret Navigation',
-      description: 'An unpublished working draft ready for review and publishing.',
-      published: '2026-12-24',
-      updated: '',
-      category: 'notes',
-      tags: ['draft', 'editing'],
-      draft: true,
-      publishExclude: false,
-      image: '',
+      frontmatter: {
+        title: 'Field Notes on Caret Navigation',
+        description: 'An unpublished working draft ready for review and publishing.',
+        published: '2026-12-24',
+        updated: '',
+        category: 'notes',
+        tags: ['draft', 'editing'],
+        draft: true,
+        publishExclude: false,
+        image: '',
+      },
       body: [
         '# Working Draft',
         '',
@@ -134,15 +144,17 @@ function createInitialPreviewStore() {
     },
     {
       slug: 'private-scratchpad-locked',
-      title: 'Locked Scratchpad (Do Not Publish)',
-      description: 'Excluded from publishing by publishExclude: true.',
-      published: '2026-12-27',
-      updated: '',
-      category: 'notes',
-      tags: ['scratchpad'],
-      draft: true,
-      publishExclude: true,
-      image: '',
+      frontmatter: {
+        title: 'Locked Scratchpad (Do Not Publish)',
+        description: 'Excluded from publishing by publishExclude: true.',
+        published: '2026-12-27',
+        updated: '',
+        category: 'notes',
+        tags: ['scratchpad'],
+        draft: true,
+        publishExclude: true,
+        image: '',
+      },
       body: [
         '# Internal Scratchpad',
         '',
@@ -155,7 +167,15 @@ function createInitialPreviewStore() {
 
   const postsMap = new Map(samplePosts.map((p) => [p.slug, p]));
   const baselineSnapshots = new Map(
-    samplePosts.map((p) => [p.slug, { title: p.title, body: p.body, draft: p.draft, publishExclude: p.publishExclude }])
+    samplePosts.map((p) => [
+      p.slug,
+      {
+        title: p.frontmatter.title,
+        body: p.body,
+        draft: Boolean(p.frontmatter.draft),
+        publishExclude: Boolean(p.frontmatter.publishExclude),
+      },
+    ])
   );
 
   return {
@@ -166,52 +186,57 @@ function createInitialPreviewStore() {
         id: 'sample-workbench',
         title: 'Sample Workbench',
         description: 'Zero-bundler static authoring interface demo.',
-        url: 'https://example.com/workbench',
-        repo: 'https://github.com/example/workbench',
+        category: 'web',
         techStack: ['JavaScript', 'CSS', 'Node.js'],
-        status: 'active',
+        status: 'in-progress',
+        startDate: '2026-10-01',
+        sourceCode: 'https://github.com/example/workbench',
+        liveDemo: 'https://example.com/workbench',
         featured: true,
-        cover: makeThumbSvg('Sample Workbench', '#1e293b', '#e2e8f0'),
+        image: makeThumbSvg('Sample Workbench', '#1e293b', '#e2e8f0'),
       },
       {
         id: 'sample-renderer',
         title: 'Sample Renderer',
         description: 'Deterministic Markdown & KaTeX preview pipeline.',
-        url: 'https://example.com/renderer',
-        repo: '',
+        category: 'tool',
         techStack: ['TypeScript', 'KaTeX'],
         status: 'planned',
+        startDate: '2026-11-15',
+        sourceCode: '',
+        liveDemo: '',
         featured: false,
-        cover: '',
+        image: '',
       },
     ],
     diary: [
       {
-        id: 'diary-1',
+        id: 1,
         date: '2026-12-27T10:00:00Z',
         content: 'Preview mode runs completely offline with sanitized sample data.',
         images: [],
-        mood: 'calm',
       },
       {
-        id: 'diary-2',
+        id: 2,
         date: '2026-12-25T16:30:00Z',
         content: 'Tested inline math round-tripping across headings and list items.',
         images: [],
-        mood: 'focused',
       },
     ],
     friends: [
       {
+        id: 1,
         title: 'Example Docs',
         desc: 'Reference documentation site.',
         siteurl: 'https://example.com/docs',
         imgurl: makeThumbSvg('Docs', '#334155', '#f1f5f9'),
         tags: ['Docs'],
+        enabled: true,
       },
     ],
     artworks: [
       {
+        file: 'grid-study-01.md',
         slug: 'grid-study-01',
         title: 'Grid Study 01',
         date: '2026-12-01',
@@ -219,6 +244,7 @@ function createInitialPreviewStore() {
         image: makeThumbSvg('Grid Study 01', '#18181b', '#a1a1aa'),
         tags: ['layout', 'study'],
         draft: false,
+        body: 'Minimal monochrome layout exploration.',
       },
     ],
     about: {
@@ -231,34 +257,38 @@ function createInitialPreviewStore() {
       },
     },
     taxonomy: {
-      categories: [
-        { key: 'engineering', label: 'Engineering', aliases: ['eng'] },
-        { key: 'guide', label: 'Guide', aliases: [] },
-        { key: 'notes', label: 'Notes', aliases: ['note'] },
-      ],
-      tags: [
-        { key: 'architecture', label: 'architecture' },
-        { key: 'markdown', label: 'markdown' },
-        { key: 'frontend', label: 'frontend' },
-        { key: 'directives', label: 'directives' },
-        { key: 'wysiwyg', label: 'wysiwyg' },
-        { key: 'draft', label: 'draft' },
-        { key: 'editing', label: 'editing' },
-        { key: 'scratchpad', label: 'scratchpad' },
-      ],
+      categories: {
+        engineering: { labels: { zh_CN: '工程', en: 'Engineering', ja: 'エンジニアリング' }, aliases: ['eng'] },
+        guide: { labels: { zh_CN: '指南', en: 'Guide', ja: 'ガイド' }, aliases: [] },
+        notes: { labels: { zh_CN: '随笔', en: 'Notes', ja: 'ノート' }, aliases: ['note'] },
+      },
+      tags: {
+        architecture: { labels: { zh_CN: '架构', en: 'architecture', ja: 'architecture' }, aliases: [] },
+        markdown: { labels: { zh_CN: 'Markdown', en: 'markdown', ja: 'markdown' }, aliases: [] },
+        frontend: { labels: { zh_CN: '前端', en: 'frontend', ja: 'frontend' }, aliases: [] },
+        directives: { labels: { zh_CN: '卡片指令', en: 'directives', ja: 'directives' }, aliases: [] },
+        wysiwyg: { labels: { zh_CN: '所见即所得', en: 'wysiwyg', ja: 'wysiwyg' }, aliases: [] },
+        draft: { labels: { zh_CN: '草稿', en: 'draft', ja: 'draft' }, aliases: [] },
+        editing: { labels: { zh_CN: '编辑', en: 'editing', ja: 'editing' }, aliases: [] },
+        scratchpad: { labels: { zh_CN: '暂存', en: 'scratchpad', ja: 'scratchpad' }, aliases: [] },
+      },
     },
     settings: {
       defaultLocale: 'zh_CN',
       enabledLocales: ['zh_CN', 'en'],
-      llmProvider: 'openai',
+      llmBackend: 'openai-api',
       llmModel: 'gpt-4o-mini',
       llmApiBase: 'https://api.openai.com/v1',
-      llmConfigured: false,
-      providers: {},
-      theme: 'dark',
+      providerHasKeys: {},
+      previewPort: 4321,
+      studioToken: '',
     },
-    previewRunning: false,
-    previewUrl: '',
+    preview: {
+      running: false,
+      url: '',
+      port: 4321,
+      logs: [],
+    },
     dirtyMeta: false,
     jobs: new Map(),
     jobSeq: 1,
@@ -267,19 +297,24 @@ function createInitialPreviewStore() {
 }
 
 function summarizePost(p) {
+  const fm = p.frontmatter || {};
   return {
     slug: p.slug,
-    title: p.title,
-    description: p.description || '',
-    published: p.published || '2026-12-01',
-    updated: p.updated || '',
-    category: p.category || '',
-    tags: Array.isArray(p.tags) ? [...p.tags] : [],
-    draft: Boolean(p.draft),
-    publishExclude: Boolean(p.publishExclude),
-    image: p.image || '',
+    title: fm.title || p.slug,
+    description: fm.description || '',
+    published: fm.published || '2026-12-01',
+    updated: fm.updated || '',
+    category: fm.category || '',
+    tags: Array.isArray(fm.tags) ? [...fm.tags] : [],
+    draft: Boolean(fm.draft),
+    publishExclude: Boolean(fm.publishExclude),
+    image: fm.image || '',
     wordCount: String(p.body || '').trim().split(/\s+/).filter(Boolean).length,
     sourceHash: p.sourceHash || 'preview-hash',
+    locales: {
+      zh_CN: true,
+      ...Object.fromEntries(Object.keys(p.variants || {}).map((loc) => [loc, true])),
+    },
     localeStatuses: Object.fromEntries(
       Object.entries(p.variants || {}).map(([loc, v]) => [
         loc,
@@ -289,41 +324,56 @@ function summarizePost(p) {
   };
 }
 
-function computeChanges(store) {
+function computeChangesPayload(store) {
   const changes = [];
+  let added = 0;
+  let modified = 0;
+  let deleted = 0;
   for (const p of store.posts.values()) {
+    const fm = p.frontmatter || {};
     const base = store.baselineSnapshots.get(p.slug);
     const isModified =
-      !base || base.title !== p.title || base.body !== p.body || base.draft !== p.draft || base.publishExclude !== p.publishExclude;
+      !base ||
+      base.title !== fm.title ||
+      base.body !== p.body ||
+      base.draft !== Boolean(fm.draft) ||
+      base.publishExclude !== Boolean(fm.publishExclude);
     if (isModified) {
+      const status = base ? 'modified' : 'added';
+      if (status === 'added') added += 1;
+      else modified += 1;
       changes.push({
         id: `post:${p.slug}`,
         kind: 'post',
         slug: p.slug,
-        title: p.title,
-        status: base ? 'modified' : 'added',
+        title: fm.title || p.slug,
+        status,
         file: `posts/${p.slug}/index.md`,
-        draft: Boolean(p.draft),
-        publishExclude: Boolean(p.publishExclude),
+        draft: Boolean(fm.draft),
+        wasDraftInHead: Boolean(base?.draft),
+        publishExclude: Boolean(fm.publishExclude),
         diff: base
-          ? `--- a/posts/${p.slug}/index.md\n+++ b/posts/${p.slug}/index.md\n@@ -1 +1 @@\n- ${base.title}\n+ ${p.title}`
-          : `+++ b/posts/${p.slug}/index.md\n+ ${p.title}`,
+          ? `--- a/posts/${p.slug}/index.md\n+++ b/posts/${p.slug}/index.md\n@@ -1 +1 @@\n- ${base.title}\n+ ${fm.title}`
+          : `+++ b/posts/${p.slug}/index.md\n+ ${fm.title}`,
       });
-    } else if (p.draft) {
+    } else if (fm.draft) {
+      modified += 1;
       changes.push({
         id: `post:${p.slug}`,
         kind: 'post',
         slug: p.slug,
-        title: p.title,
-        status: 'draft',
+        title: fm.title || p.slug,
+        status: 'modified',
         file: `posts/${p.slug}/index.md`,
         draft: true,
-        publishExclude: Boolean(p.publishExclude),
-        diff: p.publishExclude ? '# Excluded from publishing (publishExclude: true)' : '# Ready to publish',
+        wasDraftInHead: true,
+        publishExclude: Boolean(fm.publishExclude),
+        diff: fm.publishExclude ? '# Excluded from publishing (publishExclude: true)' : '# Ready to publish',
       });
     }
   }
   if (store.dirtyMeta) {
+    modified += 1;
     changes.push({
       id: 'meta:collections',
       kind: 'data',
@@ -336,42 +386,55 @@ function computeChanges(store) {
       diff: '@@ in-memory preview update @@',
     });
   }
-  return changes;
+  return {
+    changes,
+    counts: { all: changes.length, added, modified, deleted },
+  };
+}
+
+function parseRequestBody(options = {}) {
+  if (options.json !== undefined && options.json !== null) {
+    return typeof options.json === 'object' ? clone(options.json) : {};
+  }
+  if (typeof options.body === 'string' && options.body.trim()) {
+    try {
+      return JSON.parse(options.body);
+    } catch {
+      return {};
+    }
+  }
+  if (options.body && typeof options.body === 'object') {
+    return options.body;
+  }
+  return {};
 }
 
 export function createPreviewRouter(initialStore = null) {
   const store = initialStore || createInitialPreviewStore();
 
   return async function handlePreviewRequest(urlPath, options = {}) {
-    const method = String(options.method || 'GET').toUpperCase();
+    const inferredMethod =
+      options.json !== undefined || options.body !== undefined ? 'POST' : 'GET';
+    const method = String(options.method || inferredMethod).toUpperCase();
     const parsedUrl = new URL(urlPath, 'http://preview.local');
     const pathname = parsedUrl.pathname;
-    let body = {};
-    if (typeof options.body === 'string' && options.body.trim()) {
-      try {
-        body = JSON.parse(options.body);
-      } catch {
-        body = {};
-      }
-    } else if (options.body && typeof options.body === 'object') {
-      body = options.body;
-    }
+    const body = parseRequestBody(options);
 
     if (pathname === '/api/auth/check' && method === 'GET') {
       return { ok: true, authenticated: true, authRequired: false, previewMode: true };
     }
 
     if (pathname === '/api/status' && method === 'GET') {
-      const changes = computeChanges(store);
+      const { counts } = computeChangesPayload(store);
       return {
         ok: true,
         previewMode: true,
         repoName: 'mizuki-preview-sandbox',
         branch: 'preview',
         postCount: store.posts.size,
-        pendingChangeCount: changes.length,
-        previewRunning: store.previewRunning,
-        previewUrl: store.previewUrl,
+        pendingChangeCount: counts.all,
+        taxonomy: clone(store.taxonomy),
+        preview: clone(store.preview),
         lastPublishedCount: store.publishedCount,
       };
     }
@@ -385,7 +448,7 @@ export function createPreviewRouter(initialStore = null) {
       const post = store.posts.get(slug);
       if (!post) {
         const err = new Error(`Post not found: ${slug}`);
-        err.status = 404;
+        err.statusCode = 404;
         throw err;
       }
       return { ok: true, post: clone(post) };
@@ -395,32 +458,46 @@ export function createPreviewRouter(initialStore = null) {
       const targetSlug = String(body.slug || body.newSlug || '').trim();
       if (!targetSlug) {
         const err = new Error('Missing slug');
-        err.status = 400;
+        err.statusCode = 400;
         throw err;
       }
       const prevSlug = String(body.prevSlug || '').trim();
       const existing = store.posts.get(prevSlug || targetSlug) || {
         slug: targetSlug,
-        title: targetSlug,
-        description: '',
-        published: '2026-12-28',
-        updated: '',
-        category: 'notes',
-        tags: [],
-        draft: true,
-        publishExclude: false,
-        image: '',
+        frontmatter: {
+          title: targetSlug,
+          description: '',
+          published: '2026-12-28',
+          updated: '',
+          category: 'notes',
+          tags: [],
+          draft: true,
+          publishExclude: false,
+          image: '',
+        },
         body: '',
         variants: {},
         sourceHash: 'preview-hash-new',
       };
+      const incomingFm = body.frontmatter || {};
       const updated = {
         ...existing,
-        ...clone(body),
         slug: targetSlug,
+        frontmatter: {
+          ...existing.frontmatter,
+          ...clone(incomingFm),
+          title: incomingFm.title ?? body.title ?? existing.frontmatter.title,
+          description: incomingFm.description ?? body.description ?? existing.frontmatter.description,
+          category: incomingFm.category ?? body.category ?? existing.frontmatter.category,
+          tags: incomingFm.tags ?? body.tags ?? existing.frontmatter.tags,
+          draft: incomingFm.draft ?? body.draft ?? existing.frontmatter.draft,
+          publishExclude: incomingFm.publishExclude ?? body.publishExclude ?? existing.frontmatter.publishExclude,
+          image: incomingFm.image ?? body.image ?? existing.frontmatter.image,
+        },
+        body: body.body !== undefined ? String(body.body) : existing.body,
+        variants: body.variants !== undefined ? clone(body.variants) : existing.variants,
         sourceHash: `preview-hash-${Date.now()}`,
       };
-      delete updated.prevSlug;
       if (prevSlug && prevSlug !== targetSlug) {
         store.posts.delete(prevSlug);
       }
@@ -467,37 +544,37 @@ export function createPreviewRouter(initialStore = null) {
     }
     if (pathname === '/api/artworks' && method === 'POST') {
       const art = clone(body.artwork || body);
-      const slug = String(art.slug || `artwork-${Date.now()}`);
-      art.slug = slug;
-      const idx = store.artworks.findIndex((a) => a.slug === slug);
+      const file = String(art.file || `${art.slug || `artwork-${Date.now()}`}.md`);
+      art.file = file;
+      const idx = store.artworks.findIndex((a) => a.file === file);
       if (idx >= 0) store.artworks[idx] = art;
       else store.artworks.unshift(art);
       store.dirtyMeta = true;
       return { ok: true, artwork: clone(art) };
     }
     if (pathname.startsWith('/api/artworks/')) {
-      const slug = decodeURIComponent(pathname.slice('/api/artworks/'.length));
+      const key = decodeURIComponent(pathname.slice('/api/artworks/'.length));
       if (method === 'GET') {
-        const found = store.artworks.find((a) => a.slug === slug);
+        const found = store.artworks.find((a) => a.file === key || a.slug === key);
         if (!found) {
-          const err = new Error(`Artwork not found: ${slug}`);
-          err.status = 404;
+          const err = new Error(`Artwork not found: ${key}`);
+          err.statusCode = 404;
           throw err;
         }
         return { ok: true, artwork: clone(found) };
       }
       if (method === 'POST') {
-        const art = { ...clone(body.artwork || body), slug };
-        const idx = store.artworks.findIndex((a) => a.slug === slug);
+        const art = { ...clone(body.artwork || body), file: key.endsWith('.md') ? key : `${key}.md` };
+        const idx = store.artworks.findIndex((a) => a.file === art.file || a.slug === key);
         if (idx >= 0) store.artworks[idx] = art;
         else store.artworks.unshift(art);
         store.dirtyMeta = true;
         return { ok: true, artwork: clone(art) };
       }
       if (method === 'DELETE') {
-        store.artworks = store.artworks.filter((a) => a.slug !== slug);
+        store.artworks = store.artworks.filter((a) => a.file !== key && a.slug !== key);
         store.dirtyMeta = true;
-        return { ok: true, deleted: slug };
+        return { ok: true, deleted: key };
       }
     }
 
@@ -513,14 +590,11 @@ export function createPreviewRouter(initialStore = null) {
     if (pathname === '/api/taxonomy') {
       if (method === 'GET') return { ok: true, taxonomy: clone(store.taxonomy) };
       if (method === 'POST') {
-        const kind = body.kind === 'categories' ? 'categories' : body.kind === 'tags' ? 'tags' : '';
-        if (kind && body.item?.key) {
-          const list = store.taxonomy[kind];
-          const idx = list.findIndex((x) => x.key === body.item.key);
-          if (idx >= 0) list[idx] = { ...list[idx], ...clone(body.item) };
-          else list.push(clone(body.item));
-        } else if (body.taxonomy) {
+        if (body.taxonomy && typeof body.taxonomy === 'object') {
           store.taxonomy = clone(body.taxonomy);
+        } else if (body.kind && body.key) {
+          const bucket = body.kind === 'categories' ? 'categories' : 'tags';
+          store.taxonomy[bucket][body.key] = clone(body.value || body.item || { labels: { zh_CN: body.key, en: body.key }, aliases: [] });
         }
         store.dirtyMeta = true;
         return { ok: true, taxonomy: clone(store.taxonomy) };
@@ -530,22 +604,37 @@ export function createPreviewRouter(initialStore = null) {
     if (pathname === '/api/settings') {
       if (method === 'GET') return { ok: true, settings: clone(store.settings) };
       if (method === 'POST') {
-        store.settings = { ...store.settings, ...clone(body) };
-        return { ok: true, settings: clone(store.settings) };
+        const next = clone(body);
+        delete next.providerKeyDrafts;
+        delete next.clearProviderKeys;
+        store.settings = { ...store.settings, ...next };
+        return { ok: true, settings: clone(store.settings), preview: clone(store.preview) };
       }
+    }
+    if (pathname === '/api/settings/probe-models') {
+      return {
+        ok: true,
+        models: ['gpt-4o-mini', 'gpt-4.1-mini', 'claude-sonnet-4'],
+        message: '离线预览模式：使用模拟模型列表',
+      };
     }
     if (pathname.startsWith('/api/settings/')) {
       return { ok: true, previewMode: true, message: 'Offline preview mode: simulated settings action succeeded.' };
     }
 
     if (pathname === '/api/changes' && method === 'GET') {
-      const changes = computeChanges(store);
-      return { ok: true, changes, previewMode: true };
+      return { ok: true, previewMode: true, ...computeChangesPayload(store) };
     }
 
     if (pathname === '/api/pipeline/prepare' && method === 'POST') {
       const jobId = `preview-job-${store.jobSeq++}`;
-      const job = { id: jobId, type: 'prepare', status: 'completed', progress: 100, logs: ['[preview] Prepared in memory.'] };
+      const job = {
+        id: jobId,
+        title: 'AI 预处理与翻译 (预览模拟)',
+        status: 'succeeded',
+        progress: 100,
+        logs: ['[preview] Prepared in memory.'],
+      };
       store.jobs.set(jobId, job);
       return { ok: true, job, previewMode: true };
     }
@@ -557,20 +646,21 @@ export function createPreviewRouter(initialStore = null) {
       const skippedLockedSlugs = [];
 
       for (const p of store.posts.values()) {
-        if (p.publishExclude) {
+        const fm = p.frontmatter || {};
+        if (fm.publishExclude) {
           skippedLockedSlugs.push(p.slug);
           continue;
         }
         if (selectedSlugs && !selectedSlugs.includes(p.slug)) continue;
-        if (p.draft && draftDecisions[p.slug] === 'keep-draft') continue;
-        if (p.draft && draftDecisions[p.slug] === 'publish') {
-          p.draft = false;
+        if (fm.draft && draftDecisions[p.slug] === 'keep-draft') continue;
+        if (fm.draft && draftDecisions[p.slug] === 'publish') {
+          fm.draft = false;
         }
         store.baselineSnapshots.set(p.slug, {
-          title: p.title,
+          title: fm.title,
           body: p.body,
-          draft: p.draft,
-          publishExclude: p.publishExclude,
+          draft: Boolean(fm.draft),
+          publishExclude: Boolean(fm.publishExclude),
         });
         publishedSlugs.push(p.slug);
       }
@@ -586,15 +676,21 @@ export function createPreviewRouter(initialStore = null) {
     }
 
     if (pathname === '/api/preview/start' && method === 'POST') {
-      store.previewRunning = true;
-      store.previewUrl = 'http://preview.local/sandbox';
-      return { ok: true, previewRunning: true, previewUrl: store.previewUrl };
+      store.preview = {
+        ...store.preview,
+        running: true,
+        url: 'http://preview.local/sandbox',
+      };
+      return { ok: true, preview: clone(store.preview) };
     }
 
     if (pathname === '/api/preview/stop' && method === 'POST') {
-      store.previewRunning = false;
-      store.previewUrl = '';
-      return { ok: true, previewRunning: false, previewUrl: '' };
+      store.preview = {
+        ...store.preview,
+        running: false,
+        url: '',
+      };
+      return { ok: true, preview: clone(store.preview) };
     }
 
     if (pathname === '/api/media/upload' && method === 'POST') {
@@ -609,7 +705,13 @@ export function createPreviewRouter(initialStore = null) {
 
     if (pathname.startsWith('/api/jobs/')) {
       const jobId = decodeURIComponent(pathname.slice('/api/jobs/'.length));
-      const job = store.jobs.get(jobId) || { id: jobId, status: 'completed', progress: 100, logs: [] };
+      const job = store.jobs.get(jobId) || {
+        id: jobId,
+        title: 'Preview Job',
+        status: 'succeeded',
+        progress: 100,
+        logs: [],
+      };
       return { ok: true, job };
     }
 

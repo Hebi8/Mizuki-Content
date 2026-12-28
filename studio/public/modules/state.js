@@ -1,3 +1,5 @@
+import { isPreviewMode } from './preview.js';
+
 /* Mizuki Studio Frontend — Lossless Rendered WYSIWYG Surface, Live Previews, Settings & Pre-Publish Diff */
 
 export const DIRECTIVES = [
@@ -70,7 +72,7 @@ export function makeFallbackThumbUri(kind, title, subtitle) {
 }
 
 export const state = {
-  authToken: typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_token') || '' : '',
+  authToken: !isPreviewMode() && typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_token') || '' : '',
   palette: typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_palette') || 'cool' : 'cool',
   theme: typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_theme') || 'dark' : 'dark',
   section: 'posts',       // 'posts' | 'create' | 'diary' | 'pages'

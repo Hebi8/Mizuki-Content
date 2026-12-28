@@ -586,7 +586,9 @@ export function serializeWysSurfaceElement(surface) {
       return;
     }
     const sep =
-      child.dataset.sepBefore !== undefined && !(idx === 0 && child.dataset.wysEdited === '1')
+      child.dataset.sepBefore !== undefined &&
+      !(idx === 0 && child.dataset.wysEdited === '1') &&
+      !(idx > 0 && child.dataset.sepBefore === '')
         ? child.dataset.sepBefore
         : idx === 0
           ? ''
