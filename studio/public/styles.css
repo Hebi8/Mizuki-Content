@@ -612,6 +612,8 @@ a { color: inherit; text-decoration: none; }
   line-height: 1.85;
   color: var(--fg2);
   min-height: 360px;
+  padding-bottom: 120px;
+  cursor: text;
   word-break: break-word;
 }
 .wys-surface.drag-over {
@@ -620,10 +622,19 @@ a { color: inherit; text-decoration: none; }
 }
 .wys-surface [contenteditable="true"] { outline: none; }
 .wys-surface p { margin: 0 0 11px; min-height: 1.85em; }
-.wys-surface p:empty::before {
+.wys-surface p:is(:empty, [data-wys-empty="1"])::before {
   content: attr(data-placeholder);
   color: var(--faint);
   pointer-events: none;
+}
+.wys-surface h1, .wys-surface h2, .wys-surface h3, .wys-surface h4, .wys-surface h5, .wys-surface h6 {
+  min-height: 1.45em;
+}
+.wys-surface h1:is(:empty, [data-wys-empty="1"])::before { content: "一级标题"; color: var(--faint); pointer-events: none; }
+.wys-surface h2:is(:empty, [data-wys-empty="1"])::before { content: "二级标题"; color: var(--faint); pointer-events: none; }
+.wys-surface h3:is(:empty, [data-wys-empty="1"])::before { content: "三级标题"; color: var(--faint); pointer-events: none; }
+.wys-surface h4:is(:empty, [data-wys-empty="1"])::before, .wys-surface h5:is(:empty, [data-wys-empty="1"])::before, .wys-surface h6:is(:empty, [data-wys-empty="1"])::before {
+  content: "标题"; color: var(--faint); pointer-events: none;
 }
 .wys-surface h1 { font-size: 21px; font-weight: 650; color: var(--fg); margin: 18px 0 8px; line-height: 1.38; }
 .wys-surface h2 { font-size: 17.5px; font-weight: 630; color: var(--fg); margin: 16px 0 7px; line-height: 1.42; }
@@ -635,9 +646,12 @@ a { color: inherit; text-decoration: none; }
   padding: 3px 0 3px 13px;
   border-left: 2px solid var(--accent-line);
   color: var(--muted);
+  min-height: 1.5em;
 }
+.wys-surface blockquote:is(:empty, [data-wys-empty="1"])::before { content: "引用..."; color: var(--faint); pointer-events: none; }
 .wys-surface ul, .wys-surface ol { margin: 4px 0 12px; padding-left: 22px; }
-.wys-surface li { margin: 3px 0; }
+.wys-surface li { margin: 3px 0; min-height: 1.5em; }
+.wys-surface li:is(:empty, [data-wys-empty="1"])::before { content: "列表项..."; color: var(--faint); pointer-events: none; }
 .wys-surface code.wys-inline-code {
   font-family: var(--mono);
   font-size: 12.5px;
