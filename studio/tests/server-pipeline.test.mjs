@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
 import { CONTENT_ROOT, loadStudioConfig } from '../lib/config.mjs';
 import { PreviewServerManager, ensureLocalMizukiSymlinks } from '../lib/mizuki-runner.mjs';
@@ -11,6 +12,8 @@ import { getPostGroup, savePostSource } from '../lib/posts.mjs';
 import { readStructuredData } from '../lib/structured-data.mjs';
 import { createStudioServer } from '../server.mjs';
 import { createSandboxFixture, pickFreePort, waitForJob } from './test-helpers.mjs';
+
+const execFileAsync = promisify(execFile);
 
 test('spawns only one Astro process on simultaneous PreviewServerManager.start() calls and hot-restarts on port change', async () => {
   const fx = await createSandboxFixture();
@@ -416,22 +419,51 @@ test('ensureLocalMizukiSymlinks writes manifest, clears build+dev Astro caches, 
       ['seed.md']
     );
 
-    // Restore symlink state so we can verify round-trip compatibility with Mizuki/scripts/sync-content.js
+    // Restore symlink state; run cross-repo sync-content --restore only when an isolated Mizuki repo is explicitly selected
     await fs.rm(destPosts, { recursive: true, force: true });
     await ensureLocalMizukiSymlinks(fx.config);
-    const siblingSyncScript = path.resolve(CONTENT_ROOT, '..', 'Mizuki', 'scripts', 'sync-content.js');
-    if (fsSync.existsSync(siblingSyncScript)) {
-      const { restoreBackupContent } = await import(pathToFileURL(siblingSyncScript).href);
-      const restored = restoreBackupContent(fx.siteDir);
-      assert.equal(restored, 3);
+    assert.equal(fsSync.lstatSync(destPosts).isSymbolicLink(), true);
+
+    const verifySiteDir = process.env.MIZUKI_VERIFY_SITE_DIR
+      ? path.resolve(process.env.MIZUKI_VERIFY_SITE_DIR)
+      : '';
+    if (verifySiteDir) {
+      const verifySyncScript = path.join(verifySiteDir, 'scripts', 'sync-content.js');
+      const verifyLoadEnv = path.join(verifySiteDir, 'scripts', 'load-env.js');
+      assert.ok(
+        fsSync.existsSync(verifySyncScript) && fsSync.existsSync(verifyLoadEnv),
+        `MIZUKI_VERIFY_SITE_DIR missing scripts/sync-content.js or scripts/load-env.js: ${verifySiteDir}`
+      );
+      await fs.mkdir(path.join(fx.siteDir, 'scripts'), { recursive: true });
+      await fs.copyFile(verifySyncScript, path.join(fx.siteDir, 'scripts', 'sync-content.js'));
+      await fs.copyFile(verifyLoadEnv, path.join(fx.siteDir, 'scripts', 'load-env.js'));
+      await fs.writeFile(
+        path.join(fx.siteDir, 'package.json'),
+        JSON.stringify({ type: 'module' }),
+        'utf8'
+      );
+
+      const cleanEnv = { ...process.env, ENABLE_CONTENT_SYNC: 'false' };
+      delete cleanEnv.CONTENT_DIR;
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [path.join(fx.siteDir, 'scripts', 'sync-content.js'), '--restore'],
+        { cwd: fx.siteDir, env: cleanEnv }
+      );
+      assert.match(stdout, /3 entries restored/);
       assert.equal(fsSync.lstatSync(destPosts).isSymbolicLink(), false);
       assert.deepEqual(await fs.readdir(destPosts), ['seed.md']);
+      assert.equal(fsSync.lstatSync(path.join(fx.siteDir, 'src', 'content', 'spec')).isSymbolicLink(), false);
+      assert.equal(fsSync.lstatSync(path.join(fx.siteDir, 'src', 'data')).isSymbolicLink(), false);
       assert.equal(fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'posts')), false);
+      assert.equal(fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'covers')), false);
+      assert.equal(fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'diary')), false);
       assert.equal(
         fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'artworks', 'keep.txt')),
         true
       );
       assert.equal(fsSync.existsSync(path.join(fx.siteDir, '.content-sync-backup')), false);
+      assert.ok((await fs.readdir(fx.config.postsDir)).includes('alicloud-docker-coder.md'));
     }
   } finally {
     await fx.cleanup();
