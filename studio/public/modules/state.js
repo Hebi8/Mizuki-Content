@@ -71,10 +71,30 @@ export function makeFallbackThumbUri(kind, title, subtitle) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+export function getBrowserStorage() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const s = globalThis.localStorage;
+    if (
+      s &&
+      typeof s.getItem === 'function' &&
+      typeof s.setItem === 'function' &&
+      typeof s.removeItem === 'function'
+    ) {
+      return s;
+    }
+  } catch {
+    // Ignore restricted or unavailable browser storage access.
+  }
+  return null;
+}
+
+const browserStorage = getBrowserStorage();
+
 export const state = {
-  authToken: !isPreviewMode() && typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_token') || '' : '',
-  palette: typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_palette') || 'cool' : 'cool',
-  theme: typeof localStorage !== 'undefined' ? localStorage.getItem('mizuki_studio_theme') || 'dark' : 'dark',
+  authToken: !isPreviewMode() && browserStorage ? browserStorage.getItem('mizuki_studio_token') || '' : '',
+  palette: browserStorage ? browserStorage.getItem('mizuki_studio_palette') || 'cool' : 'cool',
+  theme: browserStorage ? browserStorage.getItem('mizuki_studio_theme') || 'dark' : 'dark',
   section: 'posts',       // 'posts' | 'create' | 'diary' | 'pages'
   createTab: 'projects',  // 'projects' | 'artworks'
   pagesTab: 'friends',    // 'friends' | 'about'

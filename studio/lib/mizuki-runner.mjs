@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 
 const DEFAULT_IMAGE_SCOPES = ['posts', 'covers', 'diary'];
+const MANIFEST_FILENAME = '.manifest.json';
 
 function pathEntryExists(targetPath) {
   try {
@@ -14,6 +15,38 @@ function pathEntryExists(targetPath) {
     if (error?.code === 'ENOENT') return false;
     throw error;
   }
+}
+
+function toPosixRel(value) {
+  return value.split(path.sep).join('/');
+}
+
+function resolveCanonicalOrLexical(targetPath) {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function readBackupManifest(backupDir) {
+  const manifestPath = path.join(backupDir, MANIFEST_FILENAME);
+  if (!fs.existsSync(manifestPath)) {
+    return { contentDir: null, syncedPaths: [], backedUpPaths: [] };
+  }
+  const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  return {
+    contentDir: typeof raw.contentDir === 'string' ? raw.contentDir : null,
+    syncedPaths: Array.isArray(raw.syncedPaths) ? raw.syncedPaths : [],
+    backedUpPaths: Array.isArray(raw.backedUpPaths) ? raw.backedUpPaths : [],
+  };
+}
+
+async function writeBackupManifest(backupDir, manifest) {
+  await fsp.mkdir(backupDir, { recursive: true });
+  const manifestPath = path.join(backupDir, MANIFEST_FILENAME);
+  await fsp.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
 function buildSubprocessEnv(extraEnv = {}) {
@@ -52,6 +85,12 @@ export async function ensureLocalMizukiSymlinks(
   const rootDir = config.mizukiSiteDir;
   const contentDir = config.contentRoot;
   const backupDir = path.join(rootDir, '.content-sync-backup');
+  const priorManifest = fs.existsSync(backupDir)
+    ? readBackupManifest(backupDir)
+    : { contentDir: null, syncedPaths: [], backedUpPaths: [] };
+  const syncedPaths = new Set(priorManifest.syncedPaths.map(toPosixRel));
+  const backedUpPaths = new Set(priorManifest.backedUpPaths.map(toPosixRel));
+  let symlinksChanged = false;
 
   for (const scope of DEFAULT_IMAGE_SCOPES) {
     await fsp.mkdir(path.join(config.imagesDir, scope), { recursive: true });
@@ -60,10 +99,13 @@ export async function ensureLocalMizukiSymlinks(
   const publicImagesPath = path.join(rootDir, 'public', 'images');
   if (pathEntryExists(publicImagesPath) && fs.lstatSync(publicImagesPath).isSymbolicLink()) {
     fs.unlinkSync(publicImagesPath);
+    symlinksChanged = true;
+    syncedPaths.delete('public/images');
     const backupImages = path.join(backupDir, 'public', 'images');
     if (pathEntryExists(backupImages)) {
       await fsp.mkdir(path.dirname(publicImagesPath), { recursive: true });
       await fsp.rename(backupImages, publicImagesPath);
+      backedUpPaths.delete('public/images');
     } else {
       await fsp.mkdir(publicImagesPath, { recursive: true });
     }
@@ -83,39 +125,75 @@ export async function ensureLocalMizukiSymlinks(
     ...imageEntries,
   ];
 
+  // Reject backup conflicts up front so no partial backup move happens
+  for (const mapping of mappings) {
+    const srcPath = path.join(contentDir, mapping.src);
+    if (!fs.existsSync(srcPath)) continue;
+    const destPath = path.join(rootDir, mapping.dest);
+    if (pathEntryExists(destPath) && !fs.lstatSync(destPath).isSymbolicLink()) {
+      const backupPath = path.join(backupDir, mapping.dest);
+      if (pathEntryExists(backupPath)) {
+        throw new Error(
+          `Refusing to overwrite existing backup at ${path.relative(rootDir, backupPath)} in .content-sync-backup; run pnpm unsync-content or resolve it before syncing again.`
+        );
+      }
+    }
+  }
+
   for (const mapping of mappings) {
     const srcPath = path.join(contentDir, mapping.src);
     if (!fs.existsSync(srcPath)) continue;
 
     const destPath = path.join(rootDir, mapping.dest);
+    const destPosix = toPosixRel(mapping.dest);
     const desiredTarget = path.relative(path.dirname(destPath), srcPath);
 
     if (pathEntryExists(destPath)) {
       const stat = fs.lstatSync(destPath);
       if (stat.isSymbolicLink()) {
         const currentTarget = fs.readlinkSync(destPath);
-        if (path.resolve(path.dirname(destPath), currentTarget) === path.resolve(srcPath)) {
+        const currentLexical = path.resolve(path.dirname(destPath), currentTarget);
+        const currentCanonical = resolveCanonicalOrLexical(
+          path.resolve(resolveCanonicalOrLexical(path.dirname(destPath)), currentTarget)
+        );
+        const expectedLexical = path.resolve(srcPath);
+        const expectedCanonical = resolveCanonicalOrLexical(srcPath);
+        if (currentCanonical === expectedCanonical || currentLexical === expectedLexical) {
+          syncedPaths.add(destPosix);
           continue;
         }
         fs.unlinkSync(destPath);
       } else {
         const backupPath = path.join(backupDir, mapping.dest);
-        await fsp.rm(backupPath, { recursive: true, force: true });
         await fsp.mkdir(path.dirname(backupPath), { recursive: true });
         await fsp.rename(destPath, backupPath);
+        backedUpPaths.add(destPosix);
       }
     }
 
     await fsp.mkdir(path.dirname(destPath), { recursive: true });
     fs.symlinkSync(desiredTarget, destPath, 'junction');
+    syncedPaths.add(destPosix);
+    symlinksChanged = true;
     onLog(`已挂载内容链接: ${mapping.dest} -> ${srcPath}`);
   }
 
-  if (clearAstroCache) {
+  await writeBackupManifest(backupDir, {
+    contentDir: path.resolve(contentDir),
+    syncedPaths: Array.from(syncedPaths).sort(),
+    backedUpPaths: Array.from(backedUpPaths).sort(),
+  });
+
+  if (clearAstroCache || symlinksChanged) {
     const astroCacheDir = path.join(rootDir, 'node_modules', '.astro');
     if (fs.existsSync(astroCacheDir)) {
       await fsp.rm(astroCacheDir, { recursive: true, force: true });
       onLog('已清理 Astro 内容缓存 (node_modules/.astro)');
+    }
+    const devDataStore = path.join(rootDir, '.astro', 'data-store.json');
+    if (fs.existsSync(devDataStore)) {
+      await fsp.rm(devDataStore, { force: true });
+      onLog('已清理 Astro 开发数据存储 (.astro/data-store.json)');
     }
   }
 }

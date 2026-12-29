@@ -1,6 +1,6 @@
 import { isPreviewMode } from './preview.js';
 import { addLog, apiFetch, setSaveIndicator, showToast, waitForPendingUploads } from './api.js';
-import { dirtyPostsSet, inFlightTaxonomySaves, makeClientId, pendingTaxonomyTimers, postSaveTimers, runtime, saveTimers, state } from './state.js';
+import { dirtyPostsSet, getBrowserStorage, inFlightTaxonomySaves, makeClientId, pendingTaxonomyTimers, postSaveTimers, runtime, saveTimers, state } from './state.js';
 import { renderCreateView } from './views-collections.js';
 import { getConfiguredPostLocaleSpecs, renderLeftList, renderPostEditor, renderPostLocaleIndicators, renderThemeAndShell, renderWordCount } from './views-posts.js';
 import { applyServerAbout, normalizeDiariesFromServer, normalizeFriendsFromServer, normalizeProjectsFromServer, refreshPublishBadgeSilently } from './workspace.js';
@@ -787,9 +787,10 @@ export async function flushSettingsSave() {
   const res = await apiFetch('/api/settings', { json: snapshot });
   if (snapshot.studioToken !== undefined && snapshot.studioToken !== '••••••••') {
     state.authToken = String(snapshot.studioToken || '');
-    if (!isPreviewMode() && typeof localStorage !== 'undefined') {
-      if (state.authToken) localStorage.setItem('mizuki_studio_token', state.authToken);
-      else localStorage.removeItem('mizuki_studio_token');
+    const storage = getBrowserStorage();
+    if (!isPreviewMode() && storage) {
+      if (state.authToken) storage.setItem('mizuki_studio_token', state.authToken);
+      else storage.removeItem('mizuki_studio_token');
     }
   }
   if (res.preview) {

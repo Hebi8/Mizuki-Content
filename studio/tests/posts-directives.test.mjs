@@ -174,6 +174,30 @@ test('enforces post slug safety, atomic multi-file variant rollback, deleted-sou
       await fs.chmod(jaFile, 0o644);
     }
 
+    // If writeTranslationState fails after post & variant writes, source and all variants must roll back atomically
+    await fs.rm(fx.config.translationStatePath, { recursive: true, force: true });
+    await fs.mkdir(fx.config.translationStatePath, { recursive: true });
+    try {
+      await assert.rejects(() =>
+        savePostSource(fx.config, {
+          slug: 'alicloud-docker-coder',
+          frontmatter: { draft: false },
+        })
+      );
+      const rolledBackAfterStateErr = await getPostGroup(fx.config, 'alicloud-docker-coder');
+      assert.equal(rolledBackAfterStateErr.frontmatter.draft, true);
+      assert.equal(rolledBackAfterStateErr.variants.en.frontmatter.draft, true);
+      assert.equal(rolledBackAfterStateErr.variants.ja.frontmatter.draft, true);
+      const stateDirEntries = await fs.readdir(path.dirname(fx.config.translationStatePath));
+      assert.equal(
+        stateDirEntries.some((name) => name.includes('.tmp-')),
+        false,
+        'failed writeTranslationState must not leave stray temp files'
+      );
+    } finally {
+      await fs.rm(fx.config.translationStatePath, { recursive: true, force: true });
+    }
+
     const oldRevision = draftGroup.revision;
     await deletePostGroup(enOnlyCfg, 'alicloud-docker-coder');
     const remainingFiles = await fs.readdir(fx.config.postsDir);

@@ -26,8 +26,8 @@ jobs:
             -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/Hebi8/Mizuki/dispatches \
-            -d '{"event_type":"content-updated"}')
+            https://api.github.com/repos/Hebi8/Mizuki/actions/workflows/deploy.yml/dispatches \
+            -d '{"ref":"master"}')
           http_code=$(echo "$response" | tail -n1)
 
           if [ "$http_code" -eq 204 ]; then

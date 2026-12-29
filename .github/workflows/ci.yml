@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           HEAD_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
           COMMIT_MSG="$(git log -1 --pretty=%B "$HEAD_SHA" 2>/dev/null || git log -1 --pretty=%B)"
-          if echo "$COMMIT_MSG" | grep -qE '\[(ci|test|verify)\]'; then
+          if grep -qE '\[(ci|test|verify)\]' <<< "$COMMIT_MSG"; then
             echo "run_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -38,12 +38,12 @@ jobs:
             echo "run_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED="$(git diff --name-only "$BASE_SHA" HEAD)"
+          CHANGED="$(git diff --no-renames --name-only "$BASE_SHA" HEAD)"
           if [ -z "$CHANGED" ]; then
             echo "run_tests=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          NON_DOCS="$(echo "$CHANGED" | grep -vE '^(docs/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$)' || true)"
+          NON_DOCS="$(grep -vE '^(docs/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$)' <<< "$CHANGED" || true)"
           if [ -z "$NON_DOCS" ]; then
             echo "run_tests=false" >> "$GITHUB_OUTPUT"
           else

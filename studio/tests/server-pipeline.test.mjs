@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { CONTENT_ROOT, loadStudioConfig } from '../lib/config.mjs';
 import { PreviewServerManager, ensureLocalMizukiSymlinks } from '../lib/mizuki-runner.mjs';
@@ -350,6 +352,123 @@ test('rolls back multi-slug batch publish on build failure and flips all on succ
     assert.equal(okJob.status, 'succeeded');
     assert.equal((await getPostGroup(fx.config, 'batch-draft-a')).frontmatter.draft, false);
     assert.equal((await getPostGroup(fx.config, 'batch-draft-b')).frontmatter.draft, false);
+  } finally {
+    await app.close();
+    await fx.cleanup();
+  }
+});
+
+test('ensureLocalMizukiSymlinks writes manifest, clears build+dev Astro caches, blocks backup clobber, and round-trips with sync-content restore', async () => {
+  const fx = await createSandboxFixture();
+  try {
+    const seedPostPath = path.join(fx.siteDir, 'src', 'content', 'posts', 'seed.md');
+    await fs.writeFile(seedPostPath, '# seed\n', 'utf8');
+
+    const buildCacheDir = path.join(fx.siteDir, 'node_modules', '.astro');
+    const devDataStore = path.join(fx.siteDir, '.astro', 'data-store.json');
+    const devTypes = path.join(fx.siteDir, '.astro', 'types.d.ts');
+    await fs.mkdir(buildCacheDir, { recursive: true });
+    await fs.mkdir(path.dirname(devDataStore), { recursive: true });
+    await fs.writeFile(path.join(buildCacheDir, 'data-store.json'), '{}', 'utf8');
+    await fs.writeFile(devDataStore, '{}', 'utf8');
+    await fs.writeFile(devTypes, '// keep\n', 'utf8');
+
+    // Symlink creation must clear BOTH node_modules/.astro and .astro/data-store.json even when clearAstroCache is false
+    await ensureLocalMizukiSymlinks(fx.config, { clearAstroCache: false });
+
+    assert.equal(fsSync.existsSync(buildCacheDir), false);
+    assert.equal(fsSync.existsSync(devDataStore), false);
+    assert.equal(fsSync.existsSync(devTypes), true);
+
+    const manifestPath = path.join(fx.siteDir, '.content-sync-backup', '.manifest.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    assert.equal(manifest.contentDir, path.resolve(fx.contentDir));
+    assert.ok(manifest.syncedPaths.includes('src/content/posts'));
+    assert.ok(manifest.syncedPaths.includes('src/content/spec'));
+    assert.ok(manifest.syncedPaths.includes('src/data'));
+    assert.ok(manifest.syncedPaths.includes('public/images/posts'));
+    assert.deepEqual(manifest.backedUpPaths, [
+      'src/content/posts',
+      'src/content/spec',
+      'src/data',
+    ]);
+
+    // Explicit clearAstroCache: true also clears both caches even when symlinks are already up to date
+    await fs.mkdir(buildCacheDir, { recursive: true });
+    await fs.writeFile(devDataStore, '{}', 'utf8');
+    await ensureLocalMizukiSymlinks(fx.config, { clearAstroCache: true });
+    assert.equal(fsSync.existsSync(buildCacheDir), false);
+    assert.equal(fsSync.existsSync(devDataStore), false);
+
+    // If a real directory appears at a destination while a backup already exists, refuse to overwrite backup
+    const destPosts = path.join(fx.siteDir, 'src', 'content', 'posts');
+    await fs.unlink(destPosts);
+    await fs.mkdir(destPosts, { recursive: true });
+    await fs.writeFile(path.join(destPosts, 'conflict.md'), '# conflict\n', 'utf8');
+
+    await assert.rejects(
+      () => ensureLocalMizukiSymlinks(fx.config),
+      /Refusing to overwrite existing backup/i
+    );
+    assert.deepEqual(await fs.readdir(destPosts), ['conflict.md']);
+    assert.deepEqual(
+      await fs.readdir(path.join(fx.siteDir, '.content-sync-backup', 'src', 'content', 'posts')),
+      ['seed.md']
+    );
+
+    // Restore symlink state so we can verify round-trip compatibility with Mizuki/scripts/sync-content.js
+    await fs.rm(destPosts, { recursive: true, force: true });
+    await ensureLocalMizukiSymlinks(fx.config);
+    const siblingSyncScript = path.resolve(CONTENT_ROOT, '..', 'Mizuki', 'scripts', 'sync-content.js');
+    if (fsSync.existsSync(siblingSyncScript)) {
+      const { restoreBackupContent } = await import(pathToFileURL(siblingSyncScript).href);
+      const restored = restoreBackupContent(fx.siteDir);
+      assert.equal(restored, 3);
+      assert.equal(fsSync.lstatSync(destPosts).isSymbolicLink(), false);
+      assert.deepEqual(await fs.readdir(destPosts), ['seed.md']);
+      assert.equal(fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'posts')), false);
+      assert.equal(
+        fsSync.existsSync(path.join(fx.siteDir, 'public', 'images', 'artworks', 'keep.txt')),
+        true
+      );
+      assert.equal(fsSync.existsSync(path.join(fx.siteDir, '.content-sync-backup')), false);
+    }
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('serveSafeStaticFile blocks symlink escapes for files and directory index.html with 403', async () => {
+  const fx = await createSandboxFixture();
+  const app = createStudioServer(fx.config);
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const outsideSecret = path.join(fx.tmpRoot, 'outside-secret.txt');
+    await fs.writeFile(outsideSecret, 'top-secret', 'utf8');
+
+    const safeFile = path.join(fx.config.imagesDir, 'diary', 'ok.txt');
+    await fs.writeFile(safeFile, 'safe-content', 'utf8');
+
+    const escapingFileLink = path.join(fx.config.imagesDir, 'diary', 'escape.txt');
+    await fs.symlink(outsideSecret, escapingFileLink);
+
+    const subDir = path.join(fx.config.imagesDir, 'diary', 'nested');
+    await fs.mkdir(subDir, { recursive: true });
+    await fs.symlink(outsideSecret, path.join(subDir, 'index.html'));
+
+    const okRes = await fetch(`${base}/images/diary/ok.txt`);
+    assert.equal(okRes.status, 200);
+    assert.equal(await okRes.text(), 'safe-content');
+
+    const escapeFileRes = await fetch(`${base}/images/diary/escape.txt`);
+    assert.equal(escapeFileRes.status, 403);
+
+    const escapeIndexRes = await fetch(`${base}/images/diary/nested`);
+    assert.equal(escapeIndexRes.status, 403);
+
+    const missingRes = await fetch(`${base}/images/diary/does-not-exist.txt`);
+    assert.equal(missingRes.status, 404);
   } finally {
     await app.close();
     await fx.cleanup();

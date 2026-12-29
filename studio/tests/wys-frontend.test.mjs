@@ -8,11 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildWysDomFromMarkdown,
+  renderInlineToWysHtml,
+  serializeInlineNode,
   serializeWysSurfaceElement,
 } from '../public/modules/wys-codec.js';
 import { createPreviewRouter } from '../public/modules/preview.js';
 import { applyServerTaxonomy } from '../public/modules/persistence.js';
-import { state } from '../public/modules/state.js';
+import { getBrowserStorage, state } from '../public/modules/state.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -416,5 +418,176 @@ test('apiFetch routes ?preview=1 in memory and never touches real localStorage t
     globalThis.localStorage = prevLocalStorage;
     globalThis.fetch = prevFetch;
     globalThis.document = prevDocument;
+  }
+});
+
+function parseHtmlTree(html) {
+  const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'meta', 'link']);
+  const root = {
+    nodeType: 1,
+    tagName: 'DIV',
+    dataset: {},
+    attrs: {},
+    childNodes: [],
+    get children() {
+      return this.childNodes.filter((n) => n.nodeType === 1);
+    },
+    get textContent() {
+      return this.childNodes.map((n) => (n.nodeType === 3 ? n.nodeValue : n.textContent)).join('');
+    },
+    getAttribute(name) {
+      return this.attrs[name] ?? null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const stack = [root];
+  const tokenRe = /<\s*(\/)?\s*([a-zA-Z0-9-]+)((?:\s+[^<>]*?)?)(\/?)>|([^<]+)/g;
+  let match;
+
+  while ((match = tokenRe.exec(html)) !== null) {
+    const parent = stack[stack.length - 1];
+    if (match[5] !== undefined) {
+      parent.childNodes.push({ nodeType: 3, nodeValue: decodeHtmlAttr(match[5]) });
+      continue;
+    }
+    const isClose = Boolean(match[1]);
+    const tag = match[2].toLowerCase();
+    const rawAttrs = match[3] || '';
+    const isSelfClose = Boolean(match[4]) || VOID_TAGS.has(tag);
+
+    if (isClose) {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
+
+    const dataset = {};
+    const attrs = {};
+    const attrRe = /([a-zA-Z0-9_-]+)(?:="([^"]*)")?/g;
+    let am;
+    while ((am = attrRe.exec(rawAttrs)) !== null) {
+      const val = decodeHtmlAttr(am[2] ?? '');
+      attrs[am[1]] = val;
+      if (am[1].startsWith('data-')) {
+        dataset[kebabToCamel(am[1].slice(5))] = val;
+      }
+    }
+    const node = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      dataset,
+      attrs,
+      childNodes: [],
+      get children() {
+        return this.childNodes.filter((n) => n.nodeType === 1);
+      },
+      get textContent() {
+        return this.childNodes.map((n) => (n.nodeType === 3 ? n.nodeValue : n.textContent)).join('');
+      },
+      getAttribute(name) {
+        return this.attrs[name] ?? null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    parent.childNodes.push(node);
+    if (!isSelfClose) {
+      stack.push(node);
+    }
+  }
+  return root;
+}
+
+test('WYSIWYG link inline nodes preserve math, code, and emphasis across edited paragraph round-trips', () => {
+  const cases = [
+    '[$x^2$](https://example.org)',
+    '[`a`](https://example.org)',
+    '[**bold** *em* ~~del~~](https://example.org)',
+    'Read [See **bold**, *em*, ~~del~~, `fn()`, and $E = mc^2$](https://example.org/a_b*c) plus [$x^2$](https://example.org/math) and [`a`](https://example.org/code).',
+  ];
+
+  for (const md of cases) {
+    const inlineHtml = renderInlineToWysHtml(md);
+    const inlineRoot = parseHtmlTree(inlineHtml);
+    assert.equal(serializeInlineNode(inlineRoot), md);
+
+    const surfaceHtml = buildWysDomFromMarkdown(md);
+    const surface = parseHtmlTree(surfaceHtml);
+    assert.equal(surface.children.length, 1);
+    surface.children[0].dataset.wysEdited = '1';
+    assert.equal(serializeWysSurfaceElement(surface), md);
+  }
+
+  const formattedLinkHtml = renderInlineToWysHtml('[**bold** ~~del~~ *em*](https://example.org)');
+  assert.match(formattedLinkHtml, /<a\b[^>]*data-wys-node="link"[^>]*><strong>bold<\/strong> <del>del<\/del> <em>em<\/em><\/a>/);
+});
+
+test('getBrowserStorage guards Node 22.4+/25 environments without window or functional Storage methods', () => {
+  const prevWindow = globalThis.window;
+  const prevLocalStorage = globalThis.localStorage;
+  try {
+    globalThis.window = undefined;
+    assert.equal(getBrowserStorage(), null);
+
+    globalThis.window = {};
+    globalThis.localStorage = {};
+    assert.equal(getBrowserStorage(), null);
+
+    const validStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.localStorage = validStorage;
+    assert.equal(getBrowserStorage(), validStorage);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.localStorage = prevLocalStorage;
+  }
+});
+
+test('offline ?preview=1 preview step marks simulated preview ready without opening localhost', async () => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+
+  let clickHandler = null;
+  let openedUrl = null;
+  const fakeButton = {
+    dataset: { action: 'run-step', step: 'preview' },
+    closest(sel) {
+      return sel.includes('button') || sel.includes('data-action') ? this : null;
+    },
+  };
+  globalThis.window = {
+    location: { search: '?preview=1', protocol: 'http:', hostname: '127.0.0.1' },
+    open(url) {
+      openedUrl = url;
+    },
+  };
+  globalThis.document = {
+    documentElement: { setAttribute: () => {} },
+    getElementById: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (type === 'click') clickHandler = fn;
+    },
+  };
+  globalThis.fetch = async () => {
+    throw new Error('Network fetch MUST NOT be called in ?preview=1 mode');
+  };
+
+  try {
+    await import('../public/modules/events-click.js');
+    assert.equal(typeof clickHandler, 'function');
+    state.logs = [];
+    state.previewStatus = { running: false, port: 4321 };
+    await clickHandler({ target: fakeButton, preventDefault() {} });
+    assert.equal(openedUrl, null, 'window.open must not be called in ?preview=1 mode');
+    assert.equal(state.previewStatus.running, true);
+    assert.ok(
+      state.logs.some((line) => line.includes('离线预览模式已模拟就绪（未连接本地 Astro 端口）')),
+      'expected offline preview log message'
+    );
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.fetch = prevFetch;
   }
 });

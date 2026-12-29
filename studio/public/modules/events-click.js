@@ -2,7 +2,7 @@ import { isPreviewMode } from './preview.js';
 import { addLog, apiFetch, promptLocalFile, resolveDisplayImageUrl, setSaveIndicator, showToast, trackUpload, uploadMediaFile, waitForPendingUploads } from './api.js';
 import { renderLatexToHtml } from './math.js';
 import { activeDocFields, applyServerTaxonomy, cancelPendingTaxonomyKey, cancelPostSaveTimer, flushAboutSave, flushAllPendingSaves, flushArtworkSave, flushDiariesSave, flushDiariesSaveUnlocked, flushFriendsSave, flushProjectsSave, flushSettingsSave, normalizeUiPostLocale, runSerializedDiaryMutation, scheduleArtworkSave, scheduleDiariesSave, scheduleFriendsSave, schedulePostSave, scheduleProjectsSave, scheduleSettingsSave, syncWysToState, updateSummaryFromCurrentPost } from './persistence.js';
-import { dirtyPostsSet, escapeHtml, getWysSurface, makeClientId, saveTimers, state, todayIsoDate } from './state.js';
+import { dirtyPostsSet, escapeHtml, getBrowserStorage, getWysSurface, makeClientId, saveTimers, state, todayIsoDate } from './state.js';
 import { renderCreateView, renderDiaryView, renderNewDiaryThumbs, renderPagesView, renderSettingsModal } from './views-collections.js';
 import { isUnlockedDraftChange, renderAll, renderLeftList, renderLogs, renderPostCoverSlot, renderPostEditor, renderPublishReviewModal, renderThemeAndShell, resolveDraftPublishDecision } from './views-posts.js';
 import { applyYmdTargetValue, closeCaretMenu, closeNodePopover, closeTagSuggest, closeYmdPicker, commitPickedTagSuggestion, ensureTaxonomyTermRegistered, insertRenderedDirectiveFromMenu, openNodePopover, openYmdPicker, renderCategoryPopoverList, renderYmdPopover } from './widgets.js';
@@ -53,7 +53,8 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
     if (action === 'submit-auth-token') {
       const tok = document.getElementById('authTokenInput')?.value.trim() || '';
       state.authToken = tok;
-      if (!isPreviewMode() && typeof localStorage !== 'undefined') localStorage.setItem('mizuki_studio_token', tok);
+      const storage = getBrowserStorage();
+      if (!isPreviewMode() && storage) storage.setItem('mizuki_studio_token', tok);
       const chk = await apiFetch('/api/auth/check');
       if (chk.authenticated) {
         document.getElementById('authModal')?.classList.add('hidden');
@@ -69,11 +70,11 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
       renderThemeAndShell();
     } else if (action === 'set-palette') {
       state.palette = btn.dataset.pal;
-      localStorage.setItem('mizuki_studio_palette', state.palette);
+      getBrowserStorage()?.setItem('mizuki_studio_palette', state.palette);
       renderThemeAndShell();
     } else if (action === 'toggle-theme') {
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('mizuki_studio_theme', state.theme);
+      getBrowserStorage()?.setItem('mizuki_studio_theme', state.theme);
       renderThemeAndShell();
     } else if (action === 'open-publish-review') {
       await flushAllPendingSaves();
@@ -1050,6 +1051,11 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
         const res = await apiFetch('/api/preview/start', { json: {} });
         state.previewStatus = res.preview;
         renderThemeAndShell();
+        if (isPreviewMode()) {
+          addLog('离线预览模式已模拟就绪（未连接本地 Astro 端口）');
+          showToast('离线预览模式已就绪');
+          return;
+        }
         const port = res.preview?.port || state.settings.previewPort || 4321;
         const origin = `${window.location.protocol}//${window.location.hostname}:${port}`;
         let subPath = '/';

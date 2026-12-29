@@ -113,6 +113,10 @@ export async function readJsonBody(req) {
   }
 }
 
+function isWithinRealRoot(realTarget, realRoot) {
+  return realTarget === realRoot || realTarget.startsWith(`${realRoot}${path.sep}`);
+}
+
 export async function serveSafeStaticFile(res, rootDir, relativeUrlPath) {
   let decoded = '';
   try {
@@ -128,8 +132,23 @@ export async function serveSafeStaticFile(res, rootDir, relativeUrlPath) {
     return;
   }
   try {
-    const stat = await fs.stat(resolved);
-    const targetFile = stat.isDirectory() ? path.join(resolved, 'index.html') : resolved;
+    const realRoot = await fs.realpath(normalizedRoot);
+    const realTarget = await fs.realpath(resolved);
+    if (!isWithinRealRoot(realTarget, realRoot)) {
+      sendJson(res, 403, { error: 'Forbidden path' });
+      return;
+    }
+    const stat = await fs.stat(realTarget);
+    let targetFile = realTarget;
+    if (stat.isDirectory()) {
+      const indexCandidate = path.join(realTarget, 'index.html');
+      const realIndex = await fs.realpath(indexCandidate);
+      if (!isWithinRealRoot(realIndex, realRoot)) {
+        sendJson(res, 403, { error: 'Forbidden path' });
+        return;
+      }
+      targetFile = realIndex;
+    }
     const data = await fs.readFile(targetFile);
     const ext = path.extname(targetFile).toLowerCase();
     res.writeHead(200, {
@@ -138,7 +157,7 @@ export async function serveSafeStaticFile(res, rootDir, relativeUrlPath) {
     });
     res.end(data);
   } catch (error) {
-    if (error?.code === 'ENOENT') {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
       sendJson(res, 404, { error: 'Not found' });
       return;
     }

@@ -47,19 +47,22 @@ export function renderInlineToWysHtml(text) {
     return `\u0000M${idx}\u0000`;
   });
 
+  const formatInlineEmphasis = (rawText) =>
+    escapeHtml(rawText)
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+
   const links = [];
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
     const idx =
       links.push(
-        `<a class="wys-link" href="${escapeHtml(href)}" data-wys-node="link" data-href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
+        `<a class="wys-link" href="${escapeHtml(href)}" data-wys-node="link" data-href="${escapeHtml(href)}">${formatInlineEmphasis(label)}</a>`
       ) - 1;
     return `\u0000L${idx}\u0000`;
   });
 
-  out = escapeHtml(out)
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  out = formatInlineEmphasis(out);
 
   out = out.replace(/\u0000L(\d+)\u0000/g, (_, i) => links[Number(i)] || '');
   out = out.replace(/\u0000M(\d+)\u0000/g, (_, i) => maths[Number(i)] || '');
@@ -553,7 +556,7 @@ export function serializeInlineNode(el) {
       if (n.dataset.wysNode === 'math-inline') {
         out += `$${n.dataset.latex || ''}$`;
       } else if (n.dataset.wysNode === 'link') {
-        out += `[${n.textContent}](${n.dataset.href || n.getAttribute('href') || ''})`;
+        out += `[${serializeInlineNode(n)}](${n.dataset.href || n.getAttribute('href') || ''})`;
       } else if (n.tagName === 'CODE') {
         out += `\`${n.textContent}\``;
       } else if (n.tagName === 'STRONG' || n.tagName === 'B') {

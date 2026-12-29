@@ -449,7 +449,12 @@ export async function writeTranslationState(statePath, state) {
   await fs.mkdir(path.dirname(statePath), { recursive: true });
   const tempPath = `${statePath}.tmp-${process.pid}-${crypto.randomUUID()}`;
   await fs.writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-  await fs.rename(tempPath, statePath);
+  try {
+    await fs.rename(tempPath, statePath);
+  } catch (err) {
+    await fs.unlink(tempPath).catch(() => {});
+    throw err;
+  }
 }
 
 export function buildPostPreviewPaths({ slug, permalink }) {
@@ -781,6 +786,17 @@ export function savePostSource(config, payload) {
       }
     }
 
+    let prevTranslationStateRaw = '';
+    let translationStateExisted = false;
+    if (stateMutated) {
+      try {
+        prevTranslationStateRaw = await fs.readFile(config.translationStatePath, 'utf8');
+        translationStateExisted = true;
+      } catch (error) {
+        if (error?.code !== 'ENOENT' && error?.code !== 'EISDIR') throw error;
+      }
+    }
+
     const rollbackActions = [];
     try {
       await fs.mkdir(path.dirname(fullPath), { recursive: true });
@@ -796,18 +812,25 @@ export function savePostSource(config, payload) {
           await fs.writeFile(vw.fullPath, vw.previousRaw, 'utf8');
         });
       }
+
+      if (stateMutated) {
+        await writeTranslationState(config.translationStatePath, translationState);
+        rollbackActions.push(async () => {
+          if (translationStateExisted) {
+            await fs.writeFile(config.translationStatePath, prevTranslationStateRaw, 'utf8');
+          } else {
+            await fs.unlink(config.translationStatePath).catch(() => {});
+          }
+        });
+      }
+
+      return await getPostGroup(config, cleanSlug);
     } catch (writeError) {
       for (let i = rollbackActions.length - 1; i >= 0; i -= 1) {
         await rollbackActions[i]().catch(() => {});
       }
       throw writeError;
     }
-
-    if (stateMutated) {
-      await writeTranslationState(config.translationStatePath, translationState);
-    }
-
-    return getPostGroup(config, cleanSlug);
   });
 }
 
